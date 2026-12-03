@@ -1,3 +1,4 @@
+mod fonts;
 mod outline;
 mod search;
 mod text;
@@ -7,9 +8,10 @@ mod tests;
 
 use std::panic::AssertUnwindSafe;
 use std::path::Path;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 use hayro::hayro_interpret::InterpreterSettings;
+use hayro::hayro_interpret::font::FontQuery;
 use hayro::hayro_syntax::Pdf;
 use hayro::vello_cpu::color::palette::css::WHITE;
 use hayro::{PixmapSettings, RenderCache, RenderSettings};
@@ -201,11 +203,25 @@ impl PdfDocument {
         let limit = u16::MAX as f32 / width.max(height).max(1.0);
         let scale = scale.min(limit);
 
+        let interpreter = {
+            let default_resolver = InterpreterSettings::default().font_resolver;
+            let user_font = fonts::settings_font();
+            InterpreterSettings {
+                font_resolver: Arc::new(move |query: &FontQuery| {
+                    if let (FontQuery::Fallback(_), Some(font)) = (query, &user_font) {
+                        return Some((font.clone(), 0));
+                    }
+                    default_resolver(query)
+                }),
+                ..InterpreterSettings::default()
+            }
+        };
+
         let pixmap = std::panic::catch_unwind(AssertUnwindSafe(|| {
             hayro::render(
                 page,
                 &RenderCache::new(),
-                &InterpreterSettings::default(),
+                &interpreter,
                 &RenderSettings::default(),
                 &PixmapSettings {
                     x_scale: scale,

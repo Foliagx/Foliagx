@@ -63,3 +63,15 @@ fn open_render_and_search() {
     assert!(!hits[0].rects.is_empty());
     std::fs::remove_file(path).ok();
 }
+
+#[test]
+fn font_family_mapping() {
+    use super::fonts::font_for_family;
+
+    for family in ["plex-sans", "plex-serif", "jetbrains-mono"] {
+        assert!(font_for_family(family).is_some(), "no font for {family}");
+    }
+    assert!(font_for_family("system").is_none());
+    assert!(font_for_family("").is_none());
+    assert!(font_for_family("unknown-value").is_none());
+}
