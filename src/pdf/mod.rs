@@ -8,10 +8,13 @@ mod tests;
 
 use std::panic::AssertUnwindSafe;
 use std::path::Path;
+use std::sync::mpsc::{self, SyncSender};
 use std::sync::{Arc, OnceLock};
+use std::thread;
 
 use hayro::hayro_interpret::InterpreterSettings;
 use hayro::hayro_interpret::font::FontQuery;
+use hayro::hayro_syntax::LoadPdfError;
 use hayro::hayro_syntax::Pdf;
 use hayro::vello_cpu::color::palette::css::WHITE;
 use hayro::{PixmapSettings, RenderCache, RenderSettings};
@@ -70,8 +73,16 @@ pub enum OpenError {
     Decryption(String),
 }
 
+struct RenderRequest {
+    index: usize,
+    scale: f32,
+    family: Option<String>,
+    font: Option<fonts::FontData>,
+    reply: SyncSender<Result<RenderedPage, String>>,
+}
+
 pub struct PdfDocument {
-    pdf: Pdf,
+    renderer: mpsc::Sender<RenderRequest>,
     extract_doc: Option<pdf_extract::Document>,
     pages: Vec<PageGeometry>,
     empty_page: PageGeometry,
@@ -129,26 +140,16 @@ impl PdfDocument {
             bytes
         };
 
-        let pdf = Pdf::new(data.clone()).map_err(|err| match err {
-            hayro::hayro_syntax::LoadPdfError::Decryption(err) => {
-                OpenError::Decryption(format!("hayro could not read decrypted PDF: {err:?}"))
-            }
-            err => OpenError::InvalidPdf(format!("could not parse PDF: {err:?}")),
-        })?;
-        let page_count = pdf.pages().len();
-        let pages = pdf
-            .pages()
-            .iter()
-            .enumerate()
-            .map(|(index, page)| {
-                let (width, height) = page.render_dimensions();
-                PageGeometry {
-                    index,
-                    width,
-                    height,
+        let (renderer, initialized) = spawn_renderer(data.clone());
+        let pages = initialized
+            .recv()
+            .map_err(|_| OpenError::InvalidPdf("render thread failed to start".into()))?
+            .map_err(|err| match err {
+                LoadPdfError::Decryption(err) => {
+                    OpenError::Decryption(format!("hayro could not read decrypted PDF: {err:?}"))
                 }
-            })
-            .collect();
+                err => OpenError::InvalidPdf(format!("could not parse PDF: {err:?}")),
+            })?;
 
         let extract_doc =
             std::panic::catch_unwind(AssertUnwindSafe(|| pdf_extract::Document::load_mem(&data)))
@@ -156,11 +157,13 @@ impl PdfDocument {
                 .and_then(Result::ok);
         let outlines = extract_doc
             .as_ref()
-            .map(|doc| outline::parse(doc, page_count))
+            .map(|doc| outline::parse(doc, pages.len()))
             .unwrap_or_default();
+        let text_cache: Vec<OnceLock<Vec<TextSpan>>> =
+            (0..pages.len()).map(|_| OnceLock::new()).collect();
 
         Ok(Self {
-            pdf,
+            renderer,
             extract_doc,
             pages,
             empty_page: PageGeometry {
@@ -169,7 +172,7 @@ impl PdfDocument {
                 height: 0.0,
             },
             outlines,
-            text_cache: (0..page_count).map(|_| OnceLock::new()).collect(),
+            text_cache,
             encrypted,
         })
     }
@@ -191,52 +194,21 @@ impl PdfDocument {
     }
 
     pub fn render_page(&self, index: usize, scale: f32) -> Result<RenderedPage, String> {
-        if !scale.is_finite() || scale <= 0.0 {
-            return Err(format!("invalid render scale: {scale}"));
-        }
-        let page = self
-            .pdf
-            .pages()
-            .get(index)
-            .ok_or_else(|| format!("page index {index} out of range"))?;
-        let (width, height) = page.render_dimensions();
-        let limit = u16::MAX as f32 / width.max(height).max(1.0);
-        let scale = scale.min(limit);
-
-        let interpreter = {
-            let default_resolver = InterpreterSettings::default().font_resolver;
-            let user_font = fonts::settings_font();
-            InterpreterSettings {
-                font_resolver: Arc::new(move |query: &FontQuery| {
-                    if let (FontQuery::Fallback(_), Some(font)) = (query, &user_font) {
-                        return Some((font.clone(), 0));
-                    }
-                    default_resolver(query)
-                }),
-                ..InterpreterSettings::default()
-            }
+        let (family, font) = fonts::settings_font();
+        let (reply_tx, reply_rx) = mpsc::sync_channel(1);
+        let request = RenderRequest {
+            index,
+            scale,
+            family,
+            font,
+            reply: reply_tx,
         };
-
-        let pixmap = std::panic::catch_unwind(AssertUnwindSafe(|| {
-            hayro::render(
-                page,
-                &RenderCache::new(),
-                &interpreter,
-                &RenderSettings::default(),
-                &PixmapSettings {
-                    x_scale: scale,
-                    y_scale: scale,
-                    bg_color: WHITE,
-                },
-            )
-        }))
-        .map_err(|_| format!("rendering page {index} failed"))?;
-
-        Ok(RenderedPage {
-            width: u32::from(pixmap.width()),
-            height: u32::from(pixmap.height()),
-            pixels: pixmap.data_as_u8_slice().to_vec(),
-        })
+        self.renderer
+            .send(request)
+            .map_err(|_| "render thread unavailable".to_string())?;
+        reply_rx
+            .recv()
+            .map_err(|_| "render thread unavailable".to_string())?
     }
 
     pub fn text_spans(&self, index: usize) -> &[TextSpan] {
@@ -260,4 +232,110 @@ impl PdfDocument {
             .collect();
         search::find(&spans, query)
     }
+}
+
+fn spawn_renderer(
+    data: Vec<u8>,
+) -> (
+    mpsc::Sender<RenderRequest>,
+    mpsc::Receiver<Result<Vec<PageGeometry>, LoadPdfError>>,
+) {
+    let (request_tx, request_rx) = mpsc::channel::<RenderRequest>();
+    let (init_tx, init_rx) = mpsc::sync_channel(1);
+    thread::Builder::new()
+        .name("swiftleaf-render".into())
+        .spawn(move || run_renderer(data, request_rx, init_tx))
+        .expect("spawn pdf render thread");
+    (request_tx, init_rx)
+}
+
+fn run_renderer(
+    data: Vec<u8>,
+    requests: mpsc::Receiver<RenderRequest>,
+    init_tx: SyncSender<Result<Vec<PageGeometry>, LoadPdfError>>,
+) {
+    let pdf = match Pdf::new(data) {
+        Ok(pdf) => pdf,
+        Err(err) => {
+            let _ = init_tx.send(Err(err));
+            return;
+        }
+    };
+    let pages: Vec<PageGeometry> = pdf
+        .pages()
+        .iter()
+        .enumerate()
+        .map(|(index, page)| {
+            let (width, height) = page.render_dimensions();
+            PageGeometry {
+                index,
+                width,
+                height,
+            }
+        })
+        .collect();
+    let _ = init_tx.send(Ok(pages));
+
+    let mut cache = RenderCache::new();
+    let mut family: Option<String> = None;
+    while let Ok(request) = requests.recv() {
+        if request.family != family {
+            family = request.family.clone();
+            cache = RenderCache::new();
+        }
+        let result = render_page_with(&pdf, &cache, request.index, request.scale, request.font);
+        let _ = request.reply.send(result);
+    }
+}
+
+fn render_page_with<'a>(
+    pdf: &'a Pdf,
+    cache: &RenderCache<'a>,
+    index: usize,
+    scale: f32,
+    font: Option<fonts::FontData>,
+) -> Result<RenderedPage, String> {
+    if !scale.is_finite() || scale <= 0.0 {
+        return Err(format!("invalid render scale: {scale}"));
+    }
+    let Some(page) = pdf.pages().get(index) else {
+        return Err(format!("page index {index} out of range"));
+    };
+    let (width, height) = page.render_dimensions();
+    let limit = u16::MAX as f32 / width.max(height).max(1.0);
+    let scale = scale.min(limit);
+
+    let interpreter = {
+        let default_resolver = InterpreterSettings::default().font_resolver;
+        InterpreterSettings {
+            font_resolver: Arc::new(move |query: &FontQuery| {
+                if let (FontQuery::Fallback(_), Some(font)) = (query, &font) {
+                    return Some((font.clone(), 0));
+                }
+                default_resolver(query)
+            }),
+            ..InterpreterSettings::default()
+        }
+    };
+
+    let pixmap = std::panic::catch_unwind(AssertUnwindSafe(|| {
+        hayro::render(
+            page,
+            cache,
+            &interpreter,
+            &RenderSettings::default(),
+            &PixmapSettings {
+                x_scale: scale,
+                y_scale: scale,
+                bg_color: WHITE,
+            },
+        )
+    }))
+    .map_err(|_| format!("rendering page {index} failed"))?;
+
+    Ok(RenderedPage {
+        width: u32::from(pixmap.width()),
+        height: u32::from(pixmap.height()),
+        pixels: pixmap.data_as_u8_slice().to_vec(),
+    })
 }

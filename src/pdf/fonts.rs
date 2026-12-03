@@ -3,7 +3,7 @@ use std::sync::Arc;
 use rust_embed::RustEmbed;
 use serde_json::Value;
 
-use hayro::hayro_interpret::font::FontData;
+pub(crate) use hayro::hayro_interpret::font::FontData;
 
 use crate::recent::config_dir;
 
@@ -22,9 +22,16 @@ pub(crate) fn font_for_family(family: &str) -> Option<FontData> {
     Some(Arc::new(bytes))
 }
 
-pub(crate) fn settings_font() -> Option<FontData> {
-    let text = std::fs::read_to_string(config_dir().join("settings.json")).ok()?;
-    let value: Value = serde_json::from_str(&text).ok()?;
-    let family = value.get("font_family")?.as_str()?;
-    font_for_family(family)
+pub(crate) fn settings_font() -> (Option<String>, Option<FontData>) {
+    let family = std::fs::read_to_string(config_dir().join("settings.json"))
+        .ok()
+        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+        .and_then(|value| {
+            value
+                .get("font_family")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        });
+    let font = family.as_deref().and_then(font_for_family);
+    (family, font)
 }

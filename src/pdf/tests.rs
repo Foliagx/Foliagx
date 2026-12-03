@@ -75,3 +75,39 @@ fn font_family_mapping() {
     assert!(font_for_family("").is_none());
     assert!(font_for_family("unknown-value").is_none());
 }
+
+#[test]
+fn repeated_renders_reuse_the_render_thread() {
+    let path = std::env::temp_dir().join("swiftleaf_render_reuse.pdf");
+    std::fs::write(&path, sample_pdf()).unwrap();
+    let doc = PdfDocument::open(&path, None).unwrap();
+    let expected = doc.render_page(0, 2.0).unwrap();
+    for _ in 0..3 {
+        let rendered = doc.render_page(0, 2.0).unwrap();
+        assert_eq!(rendered, expected);
+    }
+    std::fs::remove_file(path).ok();
+}
+
+#[test]
+fn render_rejects_invalid_requests() {
+    let path = std::env::temp_dir().join("swiftleaf_render_invalid.pdf");
+    std::fs::write(&path, sample_pdf()).unwrap();
+    let doc = PdfDocument::open(&path, None).unwrap();
+    assert!(
+        doc.render_page(5, 1.0)
+            .unwrap_err()
+            .contains("out of range")
+    );
+    assert!(
+        doc.render_page(0, 0.0)
+            .unwrap_err()
+            .contains("invalid render scale")
+    );
+    assert!(
+        doc.render_page(0, f32::NAN)
+            .unwrap_err()
+            .contains("invalid render scale")
+    );
+    std::fs::remove_file(path).ok();
+}
