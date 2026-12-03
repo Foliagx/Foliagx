@@ -42,6 +42,9 @@ impl PanelSection for KeybindingsSection {
                     .items_center()
                     .justify_between()
                     .gap(px(12.0))
+                    .py(px(8.0))
+                    .border_b_1()
+                    .border_color(palette.border)
                     .child(
                         div()
                             .text_sm()
@@ -121,17 +124,37 @@ fn tabular() -> gpui::FontFeatures {
     gpui::FontFeatures(std::sync::Arc::new(vec![("tnum".to_string(), 1)]))
 }
 
+const FONT_OPTIONS: [(&str, &str); 4] = [
+    (FONT_SYSTEM, "System Default"),
+    (FONT_PLEX_SANS, "Plex Sans"),
+    (FONT_PLEX_SERIF, "Plex Serif"),
+    (FONT_JETBRAINS_MONO, "JetBrains Mono"),
+];
+
+fn next_font_family(current: &str) -> &'static str {
+    let index = FONT_OPTIONS
+        .iter()
+        .position(|(id, _)| *id == current)
+        .unwrap_or(0);
+    FONT_OPTIONS[(index + 1) % FONT_OPTIONS.len()].0
+}
+
 fn section_shell(title: &'static str, palette: Palette) -> gpui::Stateful<gpui::Div> {
     div()
         .id(format!("section-{title}"))
         .w_full()
         .flex()
         .flex_col()
-        .gap(px(6.0))
-        .child(div().text_xs().text_color(palette.muted).child(title))
+        .child(
+            div()
+                .pb(px(4.0))
+                .text_xs()
+                .text_color(palette.muted)
+                .child(title),
+        )
 }
 
-fn option_button(
+fn inline_option(
     root: WeakEntity<Root>,
     id: &'static str,
     label: &'static str,
@@ -141,41 +164,32 @@ fn option_button(
 ) -> impl IntoElement {
     div()
         .id(format!("opt-{id}"))
-        .h(px(26.0))
-        .px(px(10.0))
         .flex()
-        .items_center()
-        .justify_center()
+        .flex_col()
         .rounded(px(4.0))
-        .text_sm()
-        .text_color(if selected {
-            palette.text
-        } else {
-            palette.muted
-        })
-        .bg(if selected {
-            palette.selection
-        } else {
-            gpui::rgba(0x00000000)
-        })
-        .border_1()
-        .border_color(if selected {
-            palette.accent
-        } else {
-            palette.border
-        })
         .occlude()
-        .hover(move |style| {
-            if selected {
-                style
-            } else {
-                style.bg(palette.hover_overlay)
-            }
-        })
+        .hover(move |style| style.bg(palette.hover_overlay))
+        .active(move |style| style.bg(palette.active_overlay))
         .on_click(move |_, window, app| {
             let _ = root.update(app, |root, cx| on_click(root, window, cx));
         })
-        .child(label)
+        .child(
+            div()
+                .px(px(2.0))
+                .pb(px(2.0))
+                .text_sm()
+                .text_color(if selected {
+                    palette.accent
+                } else {
+                    palette.muted
+                })
+                .child(label),
+        )
+        .child(div().h(px(1.0)).mx(px(2.0)).bg(if selected {
+            palette.accent
+        } else {
+            gpui::rgba(0x00000000)
+        }))
 }
 
 fn switch(on: bool, palette: Palette) -> impl IntoElement {
@@ -207,6 +221,9 @@ fn row_shell(label: &'static str, palette: Palette) -> gpui::Stateful<gpui::Div>
         .items_center()
         .justify_between()
         .gap(px(12.0))
+        .py(px(8.0))
+        .border_b_1()
+        .border_color(palette.border)
         .child(div().text_sm().text_color(palette.text).child(label))
 }
 
@@ -274,11 +291,11 @@ impl Root {
 
     fn appearance_section(&self, cx: &mut Context<Self>, palette: Palette) -> AnyElement {
         let mut section = section_shell("Appearance", palette);
-        let mut themes = div().flex().gap(px(4.0));
+        let mut themes = div().flex().items_center().gap(px(12.0));
         for entry in self.themes.themes() {
             let weak = cx.weak_entity();
             let id = entry.id;
-            themes = themes.child(option_button(
+            themes = themes.child(inline_option(
                 weak,
                 id,
                 entry.label,
@@ -294,10 +311,10 @@ impl Root {
             ("blurred", "Blurred"),
             ("mica", "Mica"),
         ];
-        let mut vibrancy_row = div().flex().gap(px(4.0));
+        let mut vibrancy_row = div().flex().items_center().gap(px(12.0));
         for (id, label) in vibrancies {
             let weak = cx.weak_entity();
-            vibrancy_row = vibrancy_row.child(option_button(
+            vibrancy_row = vibrancy_row.child(inline_option(
                 weak,
                 id,
                 label,
@@ -313,41 +330,29 @@ impl Root {
 
     fn typography_section(&self, cx: &mut Context<Self>, palette: Palette) -> AnyElement {
         let mut section = section_shell("Typography", palette);
-        let fonts: [(&'static str, &'static str); 4] = [
-            (FONT_SYSTEM, "System Default"),
-            (FONT_PLEX_SANS, "Plex Sans"),
-            (FONT_PLEX_SERIF, "Plex Serif"),
-            (FONT_JETBRAINS_MONO, "JetBrains Mono"),
-        ];
-        for (id, label) in fonts {
-            let selected = self.settings.font_family == id;
-            let weak = cx.weak_entity();
-            section = section.child(
-                row_shell(label, palette)
+        let current = FONT_OPTIONS
+            .iter()
+            .find(|(id, _)| *id == self.settings.font_family)
+            .unwrap_or(&FONT_OPTIONS[0]);
+        let weak = cx.weak_entity();
+        section = section.child(
+            row_shell("Font", palette).child(
+                div()
+                    .id("font-cycle")
+                    .text_sm()
+                    .text_color(palette.accent)
                     .occlude()
-                    .hover(move |style| {
-                        if selected {
-                            style
-                        } else {
-                            style.bg(palette.hover_overlay)
-                        }
-                    })
+                    .rounded(px(4.0))
+                    .hover(move |style| style.bg(palette.hover_overlay))
                     .on_click(move |_, _, app| {
-                        let _ = weak.update(app, |root, cx| root.set_font_family(id, cx));
+                        let _ = weak.update(app, |root, cx| {
+                            let family = next_font_family(&root.settings.font_family);
+                            root.set_font_family(family, cx);
+                        });
                     })
-                    .child(
-                        div()
-                            .w(px(8.0))
-                            .h(px(8.0))
-                            .rounded(px(4.0))
-                            .bg(if selected {
-                                palette.accent
-                            } else {
-                                gpui::rgba(0x00000000)
-                            }),
-                    ),
-            );
-        }
+                    .child(current.1),
+            ),
+        );
 
         let weak = cx.weak_entity();
         let size = self.settings.font_size();
