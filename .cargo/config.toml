@@ -1,0 +1,5 @@
+[target.'cfg(all())']
+rustflags = ["-C", "symbol-mangling-version=v0", "--cfg", "tokio_unstable"]
+
+[target.'cfg(target_os = "windows")']
+rustflags = ["--cfg", "windows_slim_errors", "-C", "target-feature=+crt-static"]

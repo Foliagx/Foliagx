@@ -1,0 +1,22 @@
+[package]
+name = "swiftleaf"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+description = "A fast, native Rust PDF reader built with GPUI"
+publish = false
+
+[dependencies]
+euclid = "0.22"
+futures = "0.3"
+gpui = { git = "https://github.com/zed-industries/zed", rev = "5ec84a926ef83865afb92d2a3d1ca3b419572cf9" }
+gpui_platform = { git = "https://github.com/zed-industries/zed", rev = "5ec84a926ef83865afb92d2a3d1ca3b419572cf9" }
+hayro = { version = "0.9.0", features = ["embed-fonts"] }
+image = "0.25"
+lopdf = "0.47"
+pdf-extract = "0.12"
+rayon = "1"
+rust-embed = "8"
+smallvec = "1"
+thiserror = "2"
+tracing = "0.1"
