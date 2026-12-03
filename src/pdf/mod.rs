@@ -99,23 +99,11 @@ const _: fn() = || {
 impl PdfDocument {
     pub fn open(path: impl AsRef<Path>, password: Option<&str>) -> Result<Self, OpenError> {
         let bytes = std::fs::read(path)?;
-        let container = match lopdf::Document::load_mem(&bytes) {
-            Ok(document) => document,
-            Err(err) => {
-                // Some encrypted files fail to load before their trailer can be read.
-                if bytes.windows(8).any(|window| window == b"/Encrypt") {
-                    return Err(if password.is_none() {
-                        OpenError::PasswordRequired
-                    } else {
-                        OpenError::Decryption(format!("could not read encrypted PDF: {err}"))
-                    });
-                }
-                return Err(OpenError::InvalidPdf(err.to_string()));
-            }
-        };
-        let encrypted = container.is_encrypted();
-
-        let data = if encrypted {
+        // A byte scan for an /Encrypt marker decides whether lopdf is needed at
+        // all; unencrypted files skip the extra full parse of large documents.
+        // A false negative (marker hidden in compressed streams) is recovered by
+        // mapping hayro's decryption error back to the password prompt below.
+        let (data, encrypted) = if bytes.windows(8).any(|window| window == b"/Encrypt") {
             let password = password.ok_or(OpenError::PasswordRequired)?;
             // lopdf only parses and decrypts the document body when the password is
             // supplied at load time. A post-load `decrypt()` on a password-less load
@@ -135,9 +123,9 @@ impl PdfDocument {
             document.save_to(&mut decrypted).map_err(|e| {
                 OpenError::Decryption(format!("could not write decrypted PDF: {e}"))
             })?;
-            decrypted
+            (decrypted, true)
         } else {
-            bytes
+            (bytes, false)
         };
 
         let (renderer, initialized) = spawn_renderer(data.clone());
@@ -146,7 +134,13 @@ impl PdfDocument {
             .map_err(|_| OpenError::InvalidPdf("render thread failed to start".into()))?
             .map_err(|err| match err {
                 LoadPdfError::Decryption(err) => {
-                    OpenError::Decryption(format!("hayro could not read decrypted PDF: {err:?}"))
+                    if password.is_none() {
+                        OpenError::PasswordRequired
+                    } else {
+                        OpenError::Decryption(format!(
+                            "hayro could not read decrypted PDF: {err:?}"
+                        ))
+                    }
                 }
                 err => OpenError::InvalidPdf(format!("could not parse PDF: {err:?}")),
             })?;
