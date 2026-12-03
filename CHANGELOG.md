@@ -1,0 +1,18 @@
+# Changelog
+
+All notable changes to this project will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+### Added
+
+- Native GPUI window with open, drag-and-drop, search, zoom, rotate and export toolbar.
+- Document outline, thumbnail sidebar, page navigation and zoom controls.
+- Continuous and single-page scrolling with cursor-anchored zoom from 10% to 800%.
+- Text selection, copy and full-text search with highlights.
+- Password-protected PDF support for common encryption schemes.
+- Dark, light, sepia and contrast themes with keyboard shortcuts aligned to darkpdf.
+- Recent files list and system print.
