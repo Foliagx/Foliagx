@@ -227,11 +227,6 @@ fn thumbnail_item(
     } else {
         gpui::rgba(0x00000000)
     };
-    let label_color = if selected {
-        palette.accent
-    } else {
-        palette.muted
-    };
 
     let page_frame = div()
         .w(px(w))
@@ -247,7 +242,7 @@ fn thumbnail_item(
         } else {
             div()
                 .text_xs()
-                .text_color(gpui::rgb(0x505050))
+                .text_color(palette.muted)
                 .child(format!("Page {}...", index + 1))
                 .into_any_element()
         });
@@ -275,7 +270,13 @@ fn thumbnail_item(
                 .items_center()
                 .gap(px(THUMB_FRAME_GAP))
                 .child(page_frame)
-                .child(div().text_xs().text_color(label_color).child(label)),
+                .child(
+                    div()
+                        .text_xs()
+                        .font_features(super::root::tabular())
+                        .text_color(palette.muted)
+                        .child(label),
+                ),
         )
         .into_any_element()
 }

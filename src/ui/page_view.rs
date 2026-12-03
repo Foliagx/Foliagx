@@ -95,7 +95,7 @@ pub fn render_page_item(
         .relative()
         .w(px(width))
         .h(px(height))
-        .bg(gpui::rgb(0xffffff));
+        .bg(data.palette.background);
     if let Some(image) = image {
         page = page.child(img(image).w_full().h_full());
     } else {
@@ -106,7 +106,7 @@ pub fn render_page_item(
                 .justify_center()
                 .size_full()
                 .text_sm()
-                .text_color(gpui::rgb(0x505050))
+                .text_color(data.palette.muted)
                 .child(format!("Page {}...", index + 1)),
         );
     }
