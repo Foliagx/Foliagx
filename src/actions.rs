@@ -1,0 +1,35 @@
+use gpui::actions;
+
+actions!(
+    swiftleaf,
+    [
+        Open,
+        Search,
+        ZoomIn,
+        ZoomOut,
+        ResetZoom,
+        NextPage,
+        PreviousPage,
+        FirstPage,
+        LastPage,
+        GotoPage,
+        CopyPageText,
+        ToggleTheme,
+        ToggleVibrancy,
+        Rotate,
+        ExportPage,
+        Print,
+        ToggleMode,
+        FitPage,
+        FitWidth,
+        NextHit,
+        PreviousHit,
+        ConfirmSearch,
+        ConfirmPassword,
+        ConfirmPage,
+        CancelSearch,
+        CancelPage,
+        ToggleSidebar,
+        ToggleSearch,
+    ]
+);

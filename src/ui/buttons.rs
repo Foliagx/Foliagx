@@ -1,0 +1,183 @@
+use gpui::{
+    ClickEvent, Context, Div, InteractiveElement, IntoElement, ParentElement, Stateful,
+    StatefulInteractiveElement, Styled, WeakEntity, Window, div, px, rgba, svg,
+};
+
+use crate::theme::Palette;
+
+use super::root::Root;
+
+type ButtonAction = Box<dyn Fn(&mut Root, &mut Window, &mut Context<Root>)>;
+
+const BUTTON: f32 = 28.0;
+const BUTTON_SMALL: f32 = 24.0;
+const ICON: f32 = 16.0;
+
+fn icon(path: &'static str, color: gpui::Hsla) -> gpui::AnyElement {
+    svg()
+        .path(path)
+        .w(px(ICON))
+        .h(px(ICON))
+        .text_color(color)
+        .into_any_element()
+}
+
+fn base_button(
+    id: &'static str,
+    size: f32,
+    disabled: bool,
+    hover_fill: gpui::Hsla,
+    palette: Palette,
+) -> Stateful<Div> {
+    div()
+        .id(format!("btn-{id}"))
+        .w(px(size))
+        .h(px(size))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(4.0))
+        .occlude()
+        .opacity(if disabled { 0.45 } else { 1.0 })
+        .hover(move |style| {
+            if disabled {
+                style
+            } else {
+                style.bg(hover_fill)
+            }
+        })
+        .active(move |style| {
+            if disabled {
+                style
+            } else {
+                style.bg(palette.active_overlay)
+            }
+        })
+}
+
+fn finish(
+    button: Stateful<Div>,
+    root: WeakEntity<Root>,
+    disabled: bool,
+    action: ButtonAction,
+) -> Stateful<Div> {
+    button.on_click(move |_: &ClickEvent, window, app| {
+        if !disabled {
+            let _ = root.update(app, |root, cx| action(root, window, cx));
+        }
+    })
+}
+
+pub fn icon_button(
+    root: WeakEntity<Root>,
+    id: &'static str,
+    icon_path: &'static str,
+    selected: bool,
+    disabled: bool,
+    palette: Palette,
+    action: impl Fn(&mut Root, &mut Window, &mut Context<Root>) + 'static,
+) -> impl IntoElement {
+    let color = if selected {
+        palette.accent
+    } else {
+        palette.text
+    };
+    let button = base_button(
+        id,
+        BUTTON,
+        disabled,
+        if selected {
+            palette.highlight.into()
+        } else {
+            palette.hover_overlay.into()
+        },
+        palette,
+    )
+    .bg(if selected {
+        palette.selection
+    } else {
+        rgba(0x00000000)
+    });
+    finish(button, root, disabled, Box::new(action)).child(icon(icon_path, color.into()))
+}
+
+pub fn nav_button(
+    root: WeakEntity<Root>,
+    id: &'static str,
+    icon_path: &'static str,
+    disabled: bool,
+    palette: Palette,
+    action: impl Fn(&mut Root, &mut Window, &mut Context<Root>) + 'static,
+) -> impl IntoElement {
+    let button = base_button(
+        id,
+        BUTTON_SMALL,
+        disabled,
+        palette.hover_overlay.into(),
+        palette,
+    );
+    finish(button, root, disabled, Box::new(action)).child(icon(icon_path, palette.muted.into()))
+}
+
+pub fn text_button(
+    root: WeakEntity<Root>,
+    id: &'static str,
+    label: &'static str,
+    disabled: bool,
+    palette: Palette,
+    action: impl Fn(&mut Root, &mut Window, &mut Context<Root>) + 'static,
+) -> impl IntoElement {
+    let button = div()
+        .id(format!("btn-{id}"))
+        .h(px(BUTTON))
+        .px(px(10.0))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(4.0))
+        .text_sm()
+        .text_color(palette.text)
+        .occlude()
+        .opacity(if disabled { 0.45 } else { 1.0 })
+        .hover(move |style| {
+            if disabled {
+                style
+            } else {
+                style.bg(palette.hover_overlay)
+            }
+        })
+        .active(move |style| {
+            if disabled {
+                style
+            } else {
+                style.bg(palette.active_overlay)
+            }
+        });
+    finish(button, root, disabled, Box::new(action)).child(label)
+}
+
+pub fn window_control(
+    id: &'static str,
+    area: gpui::WindowControlArea,
+    icon_path: &'static str,
+    palette: Palette,
+) -> impl IntoElement {
+    div()
+        .id(format!("btn-{id}"))
+        .w(px(BUTTON))
+        .h(px(BUTTON))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(4.0))
+        .occlude()
+        .text_color(palette.muted)
+        .window_control_area(area)
+        .hover(move |style| style.bg(palette.hover_overlay))
+        .active(move |style| style.bg(palette.active_overlay))
+        .child(icon(icon_path, palette.muted.into()))
+}
+
+pub fn separator(palette: Palette) -> impl IntoElement {
+    div().w(px(1.0)).h(px(20.0)).mx(px(4.0)).bg(palette.border)
+}

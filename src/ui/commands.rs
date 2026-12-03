@@ -1,0 +1,730 @@
+use std::{
+    path::{Path, PathBuf},
+    process::Command,
+    sync::Arc,
+};
+
+use gpui::{
+    AppContext, ClipboardItem, Context, ExternalPaths, IntoElement, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, PathPromptOptions, ScrollHandle, ScrollWheelEvent, Styled,
+    Window, div, px,
+};
+use swiftleaf::pdf::{OpenError, PdfDocument};
+
+use crate::{actions::*, recent::config_dir, theme::Palette};
+
+use super::{
+    page_cache::{RenderKey, to_rgba_image},
+    page_view::SelectionRect,
+    root::{FitMode, Root, ViewMode},
+    sidebar::SidebarTab,
+};
+
+impl Root {
+    pub fn ensure_rendered(&mut self, index: usize, key: RenderKey, cx: &mut Context<Self>) {
+        if !self
+            .cache
+            .lock()
+            .expect("page cache lock")
+            .mark_pending(key)
+        {
+            return;
+        }
+        let Some(document) = self.document.clone() else {
+            self.cache
+                .lock()
+                .expect("page cache lock")
+                .unmark_pending(key);
+            return;
+        };
+        let cache = self.cache.clone();
+        let weak = cx.weak_entity();
+        let task = cx.background_spawn(async move { document.render_page(index, key.scale()) });
+        cx.spawn(async move |_, app| {
+            let result = task.await;
+            let mut guard = cache.lock().expect("page cache lock");
+            match result {
+                Ok(page) => guard.insert_raw(key, page),
+                Err(err) => {
+                    guard.unmark_pending(key);
+                    let _ = weak.update(app, |root, cx| {
+                        root.show_error(format!("Render failed: {err}"), cx);
+                    });
+                }
+            }
+            drop(guard);
+            let _ = weak.update(app, |_, cx| cx.notify());
+        })
+        .detach();
+    }
+
+    fn open_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let receiver = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: None,
+        });
+        let weak = cx.weak_entity();
+        cx.spawn(async move |this, app| match receiver.await {
+            Ok(Ok(Some(paths))) => {
+                if let Some(path) = paths.into_iter().next() {
+                    let _ = this.update(app, |root, cx| root.open_path(path, cx));
+                }
+            }
+            Ok(Ok(None)) => {}
+            _ => {
+                let _ = weak.update(app, |root, cx| {
+                    root.show_error("Could not open the file picker", cx);
+                });
+            }
+        })
+        .detach();
+        let _ = window;
+    }
+
+    pub(crate) fn open_path(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        self.open_path_with_password(path, None, cx);
+    }
+
+    fn open_path_with_password(
+        &mut self,
+        path: PathBuf,
+        password: Option<&str>,
+        cx: &mut Context<Self>,
+    ) {
+        match PdfDocument::open(&path, password) {
+            Ok(document) => {
+                self.document = Some(Arc::new(document));
+                self.path = Some(path.clone());
+                self.pending_path = None;
+                self.show_password = false;
+                self.show_search = false;
+                self.page_editing = false;
+                self.current_page = 0;
+                self.hits.clear();
+                self.active_hit = None;
+                self.selection = None;
+                self.zoom = 1.0;
+                self.rotation = 0;
+                self.fit_mode = FitMode::None;
+                self.sidebar_tab = SidebarTab::Outline;
+                self.cache.lock().expect("page cache lock").clear();
+                self.recent.add(&path);
+                cx.spawn(async move |this, app| {
+                    let _ = this.update(app, |_, cx| cx.notify());
+                })
+                .detach();
+                self.single_scroll.set_offset(gpui::point(px(0.0), px(0.0)));
+            }
+            Err(OpenError::PasswordRequired) => {
+                self.pending_path = Some(path);
+                self.show_password = true;
+                self.show_error("This PDF requires a password", cx);
+                self.password_field.update(cx, |field, cx| {
+                    field.clear(cx);
+                });
+            }
+            Err(OpenError::InvalidPassword) => {
+                self.show_error("Invalid password", cx);
+                self.password_field.update(cx, |field, cx| field.clear(cx));
+            }
+            Err(err) => {
+                self.show_password = false;
+                self.show_error(format!("Could not open PDF: {err}"), cx);
+            }
+        }
+    }
+
+    pub(crate) fn on_search_changed(&mut self, query: &str, cx: &mut Context<Self>) {
+        self.search_query = query.to_string();
+        self.hits = self
+            .document
+            .as_ref()
+            .map(|doc| doc.search(query))
+            .unwrap_or_default();
+        self.active_hit = if self.hits.is_empty() { None } else { Some(0) };
+        cx.notify();
+    }
+
+    pub(crate) fn confirm_search(
+        &mut self,
+        _: &ConfirmSearch,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.hits.is_empty() {
+            self.go_to_hit(0, window, cx);
+        }
+    }
+
+    pub(crate) fn confirm_password(
+        &mut self,
+        _: &ConfirmPassword,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(path) = self.pending_path.clone() else {
+            return;
+        };
+        let password = self.password_field.read(cx).text().to_string();
+        self.open_path_with_password(path, Some(&password), cx);
+    }
+
+    pub(crate) fn confirm_page(
+        &mut self,
+        _: &ConfirmPage,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let value = self.page_field.read(cx).text().trim().to_string();
+        match value.parse::<usize>() {
+            Ok(page) if page > 0 => {
+                self.page_editing = false;
+                self.go_to_page(page - 1, window, cx);
+            }
+            _ => {
+                self.show_error("Enter a page number", cx);
+            }
+        }
+    }
+
+    pub(crate) fn go_to_page(&mut self, page: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let count = self.page_count();
+        if count == 0 {
+            return;
+        }
+        self.current_page = page.min(count - 1);
+        match self.mode {
+            ViewMode::Continuous => {
+                self.continuous_scroll
+                    .scroll_to_item(self.current_page, gpui::ScrollStrategy::Top);
+            }
+            ViewMode::Single => {
+                self.single_scroll.set_offset(gpui::point(px(0.0), px(0.0)));
+            }
+        }
+        window.refresh();
+        cx.notify();
+    }
+
+    fn go_to_hit(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if index >= self.hits.len() {
+            return;
+        }
+        self.active_hit = Some(index);
+        let page = self.hits[index].page;
+        self.go_to_page(page, window, cx);
+    }
+
+    fn export_page_to_path(&mut self, cx: &mut Context<Self>) {
+        let Some(path) = self.path.clone() else {
+            self.show_error("Open a PDF before exporting", cx);
+            return;
+        };
+        let directory = path
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_else(config_dir);
+        let receiver = cx.prompt_for_new_path(&directory, Some("page.png"));
+        cx.spawn(async move |this, app| {
+            if let Ok(Ok(Some(path))) = receiver.await {
+                let _ = this.update(app, |root, cx| root.save_page(&path, cx));
+            }
+        })
+        .detach();
+    }
+
+    fn save_page(&mut self, path: &Path, cx: &mut Context<Self>) {
+        let key = RenderKey::new(self.current_page, self.render_scale());
+        let guard = self.cache.lock().expect("page cache lock");
+        let Some(page) = guard.raw(key) else {
+            drop(guard);
+            self.show_error("Page is not rendered yet", cx);
+            return;
+        };
+        let image = to_rgba_image(&page, self.rotation);
+        drop(guard);
+        if let Err(err) = image::DynamicImage::ImageRgba8(image).save(path) {
+            self.show_error(format!("Export failed: {err}"), cx);
+        }
+        cx.notify();
+    }
+
+    fn print_document(&mut self, cx: &mut Context<Self>) {
+        let Some(path) = self.path.clone() else {
+            self.show_error("Open a PDF before printing", cx);
+            return;
+        };
+        let result = std::thread::spawn(move || {
+            #[cfg(target_os = "windows")]
+            {
+                Command::new("cmd")
+                    .args(["/c", "start", "/print"])
+                    .arg(&path)
+                    .status()
+                    .map(|_| ())
+            }
+            #[cfg(target_os = "macos")]
+            {
+                Command::new("open")
+                    .args(["-a", "Preview"])
+                    .arg(&path)
+                    .status()
+                    .map(|_| ())
+            }
+            #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+            {
+                Command::new("lp").arg(&path).status().map(|_| ())
+            }
+        })
+        .join();
+        match result {
+            Ok(Ok(())) => {}
+            _ => self.show_error("Could not start the system print dialog", cx),
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn on_drop(
+        &mut self,
+        paths: &ExternalPaths,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(path) = paths.paths().iter().find(|path| {
+            path.extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("pdf"))
+        }) {
+            self.open_path(path.clone(), cx);
+        } else {
+            self.show_error("Drop a PDF file", cx);
+        }
+    }
+
+    pub(crate) fn mouse_down(
+        &mut self,
+        event: &MouseDownEvent,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.selection = Some(SelectionRect {
+            start: event.position,
+            end: event.position,
+        });
+        cx.notify();
+    }
+
+    pub(crate) fn mouse_move(
+        &mut self,
+        event: &MouseMoveEvent,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if event.pressed_button == Some(MouseButton::Left)
+            && let Some(selection) = self.selection.as_mut()
+        {
+            selection.end = event.position;
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn mouse_up(
+        &mut self,
+        _event: &MouseUpEvent,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        cx.notify();
+    }
+
+    pub(crate) fn scroll_wheel(
+        &mut self,
+        event: &ScrollWheelEvent,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !(event.modifiers.control || event.modifiers.platform) {
+            return;
+        }
+        let delta = match event.delta {
+            gpui::ScrollDelta::Pixels(point) => point.y.as_f32(),
+            gpui::ScrollDelta::Lines(point) => point.y * 24.0,
+        };
+        if delta == 0.0 {
+            return;
+        }
+        let factor = if delta < 0.0 { 1.1 } else { 1.0 / 1.1 };
+        let previous = self.zoom;
+        let next = (previous * factor).clamp(0.1, 8.0);
+        if next == previous {
+            return;
+        }
+        let handle = self.active_scroll_handle();
+        let bounds = handle.bounds();
+        let offset = handle.offset();
+        let relative_x = event.position.x - bounds.origin.x;
+        let relative_y = event.position.y - bounds.origin.y;
+        let ratio = next / previous;
+        handle.set_offset(gpui::point(
+            (relative_x + offset.x) * ratio - relative_x,
+            (relative_y + offset.y) * ratio - relative_y,
+        ));
+        self.set_zoom(next);
+        cx.notify();
+    }
+
+    pub(crate) fn active_scroll_handle(&self) -> ScrollHandle {
+        match self.mode {
+            ViewMode::Continuous => self.continuous_scroll.0.borrow().base_handle.clone(),
+            ViewMode::Single => self.single_scroll.clone(),
+        }
+    }
+
+    fn copy_selection(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        let Some(selection) = self.selection else {
+            self.show_error("No text selected", cx);
+            return;
+        };
+        let Some(document) = self.document.clone() else {
+            return;
+        };
+        let scale = self.render_scale();
+        let handle = self.active_scroll_handle();
+        let bounds = handle.bounds();
+        let offset = handle.offset();
+        let left = f32::from(selection.start.x.min(selection.end.x) - bounds.origin.x + offset.x);
+        let right = f32::from(selection.start.x.max(selection.end.x) - bounds.origin.x + offset.x);
+        let top = f32::from(selection.start.y.min(selection.end.y) - bounds.origin.y + offset.y);
+        let bottom = f32::from(selection.start.y.max(selection.end.y) - bounds.origin.y + offset.y);
+        let pages: Vec<usize> = match self.mode {
+            ViewMode::Continuous => (0..document.page_count()).collect(),
+            ViewMode::Single => vec![self.current_page],
+        };
+        let mut pieces: Vec<(usize, f32, f32, String)> = Vec::new();
+        for index in pages {
+            let Some(item) = handle.bounds_for_item(index) else {
+                continue;
+            };
+            let page = document.page(index);
+            let (page_w, page_h) = if self.rotation.is_multiple_of(2) {
+                (page.width * scale, page.height * scale)
+            } else {
+                (page.height * scale, page.width * scale)
+            };
+            let image_left = f32::from(item.origin.x) + (f32::from(item.size.width) - page_w) / 2.0;
+            let image_top = f32::from(item.origin.y) + (f32::from(item.size.height) - page_h) / 2.0;
+            let x0 = ((left - image_left) / scale).max(0.0);
+            let y0 = ((top - image_top) / scale).max(0.0);
+            let x1 = ((right - image_left) / scale).min(page.width);
+            let y1 = ((bottom - image_top) / scale).min(page.height);
+            if x1 <= x0 || y1 <= y0 {
+                continue;
+            }
+            for span in document.text_spans(index) {
+                let overlaps = span.x < x1
+                    && span.x + span.width > x0
+                    && span.y < y1
+                    && span.y + span.height > y0;
+                if overlaps {
+                    pieces.push((index, span.y, span.x, span.text.clone()));
+                }
+            }
+        }
+        pieces.sort_by(|a, b| {
+            a.0.cmp(&b.0)
+                .then(a.1.total_cmp(&b.1))
+                .then(a.2.total_cmp(&b.2))
+        });
+        let mut text = String::new();
+        for piece in pieces {
+            if !text.is_empty() {
+                text.push(' ');
+            }
+            text.push_str(&piece.3);
+        }
+        if text.is_empty() {
+            self.show_error("No text in selection", cx);
+            return;
+        }
+        cx.write_to_clipboard(ClipboardItem::new_string(text));
+    }
+
+    pub(crate) fn selection_overlay(&self, handle: ScrollHandle) -> Option<impl IntoElement> {
+        let selection = self.selection?;
+        if (selection.start.x - selection.end.x).abs() < px(1.0)
+            && (selection.start.y - selection.end.y).abs() < px(1.0)
+        {
+            return None;
+        }
+        let bounds = handle.bounds();
+        let offset = handle.offset();
+        let left = selection.start.x.min(selection.end.x) - bounds.origin.x + offset.x;
+        let top = selection.start.y.min(selection.end.y) - bounds.origin.y + offset.y;
+        let width = (selection.start.x - selection.end.x).abs();
+        let height = (selection.start.y - selection.end.y).abs();
+        Some(
+            div()
+                .absolute()
+                .left(left)
+                .top(top)
+                .w(width)
+                .h(height)
+                .bg(self.palette.selection),
+        )
+    }
+}
+
+impl Root {
+    pub fn open(&mut self, _: &Open, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_dialog(window, cx);
+    }
+
+    pub fn search(&mut self, _: &Search, window: &mut Window, cx: &mut Context<Self>) {
+        self.show_search = true;
+        let handle = self.search_field.read(cx).focus_handle().clone();
+        window.focus(&handle, cx);
+        cx.notify();
+    }
+
+    pub fn zoom_in(&mut self, _: &ZoomIn, _window: &mut Window, cx: &mut Context<Self>) {
+        let zoom = self.zoom * 1.1;
+        self.set_zoom(zoom);
+        cx.notify();
+    }
+
+    pub fn zoom_out(&mut self, _: &ZoomOut, _window: &mut Window, cx: &mut Context<Self>) {
+        let zoom = self.zoom / 1.1;
+        self.set_zoom(zoom);
+        cx.notify();
+    }
+
+    pub fn reset_zoom(&mut self, _: &ResetZoom, _window: &mut Window, cx: &mut Context<Self>) {
+        self.set_zoom(1.0);
+        cx.notify();
+    }
+
+    pub fn next_page(&mut self, _: &NextPage, window: &mut Window, cx: &mut Context<Self>) {
+        if self.input_focused(window, cx) {
+            return;
+        }
+        self.go_to_page(self.current_page + 1, window, cx);
+    }
+
+    pub fn previous_page(&mut self, _: &PreviousPage, window: &mut Window, cx: &mut Context<Self>) {
+        if self.input_focused(window, cx) {
+            return;
+        }
+        self.go_to_page(self.current_page.saturating_sub(1), window, cx);
+    }
+
+    pub fn first_page(&mut self, _: &FirstPage, window: &mut Window, cx: &mut Context<Self>) {
+        if self.input_focused(window, cx) {
+            return;
+        }
+        self.go_to_page(0, window, cx);
+    }
+
+    pub fn last_page(&mut self, _: &LastPage, window: &mut Window, cx: &mut Context<Self>) {
+        if self.input_focused(window, cx) {
+            return;
+        }
+        let last = self.page_count().saturating_sub(1);
+        self.go_to_page(last, window, cx);
+    }
+
+    pub fn goto_page(&mut self, _: &GotoPage, window: &mut Window, cx: &mut Context<Self>) {
+        self.enter_page_edit(window, cx);
+    }
+
+    pub fn copy_page_text(
+        &mut self,
+        _: &CopyPageText,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.copy_selection(window, cx);
+    }
+
+    pub fn toggle_theme(&mut self, _: &ToggleTheme, window: &mut Window, cx: &mut Context<Self>) {
+        if self.input_focused(window, cx) {
+            return;
+        }
+        self.theme = self.theme.cycle();
+        self.theme.save();
+        self.palette = Palette::for_theme(self.theme).with_vibrancy(self.vibrancy);
+        let palette = self.palette;
+        for field in [&self.search_field, &self.password_field, &self.page_field] {
+            field.update(cx, |field, cx| field.set_palette(palette, cx));
+        }
+        cx.notify();
+    }
+
+    pub fn toggle_vibrancy(
+        &mut self,
+        _: &ToggleVibrancy,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.input_focused(window, cx) {
+            return;
+        }
+        self.vibrancy = self.vibrancy.cycle();
+        self.vibrancy.save();
+        window.set_background_appearance(self.vibrancy.into());
+        self.palette = Palette::for_theme(self.theme).with_vibrancy(self.vibrancy);
+        let palette = self.palette;
+        for field in [&self.search_field, &self.password_field, &self.page_field] {
+            field.update(cx, |field, cx| field.set_palette(palette, cx));
+        }
+        cx.notify();
+    }
+
+    pub fn rotate(&mut self, _: &Rotate, _window: &mut Window, cx: &mut Context<Self>) {
+        self.rotation = (self.rotation + 1) % 4;
+        cx.notify();
+    }
+
+    pub fn export_page(&mut self, _: &ExportPage, _window: &mut Window, cx: &mut Context<Self>) {
+        self.export_page_to_path(cx);
+    }
+
+    pub fn print(&mut self, _: &Print, _window: &mut Window, cx: &mut Context<Self>) {
+        self.print_document(cx);
+    }
+
+    pub fn toggle_mode(&mut self, _: &ToggleMode, _window: &mut Window, cx: &mut Context<Self>) {
+        self.mode = match self.mode {
+            ViewMode::Continuous => ViewMode::Single,
+            ViewMode::Single => ViewMode::Continuous,
+        };
+        cx.notify();
+    }
+
+    pub fn fit_page(&mut self, _: &FitPage, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(document) = self.document.as_ref() else {
+            return;
+        };
+        let page = document.page(self.current_page);
+        let size = window.viewport_size();
+        let (w, h) = if self.rotation.is_multiple_of(2) {
+            (page.width, page.height)
+        } else {
+            (page.height, page.width)
+        };
+        let scale = ((size.height.as_f32() - 110.0).max(100.0) / (h * 96.0 / 72.0).max(1.0))
+            .min((size.width.as_f32() - 260.0).max(100.0) / (w * 96.0 / 72.0).max(1.0));
+        self.zoom = scale.clamp(0.1, 8.0);
+        self.fit_mode = FitMode::Page;
+        cx.notify();
+    }
+
+    pub fn fit_width(&mut self, _: &FitWidth, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(document) = self.document.as_ref() else {
+            return;
+        };
+        let page = document.page(self.current_page);
+        let size = window.viewport_size();
+        let width = if self.rotation.is_multiple_of(2) {
+            page.width
+        } else {
+            page.height
+        };
+        self.zoom = ((size.width.as_f32() - 260.0).max(100.0) / (width * 96.0 / 72.0).max(1.0))
+            .clamp(0.1, 8.0);
+        self.fit_mode = FitMode::Width;
+        cx.notify();
+    }
+
+    pub fn next_hit(&mut self, _: &NextHit, window: &mut Window, cx: &mut Context<Self>) {
+        if self.hits.is_empty() {
+            return;
+        }
+        let next = self
+            .active_hit
+            .map_or(0, |index| (index + 1) % self.hits.len());
+        self.go_to_hit(next, window, cx);
+    }
+
+    pub fn previous_hit(&mut self, _: &PreviousHit, window: &mut Window, cx: &mut Context<Self>) {
+        if self.hits.is_empty() {
+            return;
+        }
+        let previous = self.active_hit.map_or(self.hits.len() - 1, |index| {
+            (index + self.hits.len() - 1) % self.hits.len()
+        });
+        self.go_to_hit(previous, window, cx);
+    }
+
+    pub(crate) fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
+        self.show_sidebar = !self.show_sidebar;
+        if self.show_sidebar {
+            let has_outline = self
+                .document
+                .as_ref()
+                .is_some_and(|doc| !doc.outline().is_empty());
+            if self.sidebar_tab == SidebarTab::Outline && !has_outline {
+                self.sidebar_tab = SidebarTab::Thumbnails;
+            }
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn set_sidebar_tab(&mut self, tab: SidebarTab, cx: &mut Context<Self>) {
+        self.sidebar_tab = tab;
+        cx.notify();
+    }
+
+    pub(crate) fn toggle_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.show_search = !self.show_search;
+        if self.show_search {
+            let handle = self.search_field.read(cx).focus_handle().clone();
+            window.focus(&handle, cx);
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn cancel_search(
+        &mut self,
+        _: &CancelSearch,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.show_search = false;
+        window.focus(&self.focus.clone(), cx);
+        cx.notify();
+    }
+
+    pub(crate) fn enter_page_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.document.is_none() {
+            return;
+        }
+        self.page_editing = true;
+        self.page_field.update(cx, |field, cx| field.clear(cx));
+        let handle = self.page_field.read(cx).focus_handle().clone();
+        window.focus(&handle, cx);
+        cx.notify();
+    }
+
+    pub(crate) fn cancel_page_edit(
+        &mut self,
+        _: &CancelPage,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.page_editing = false;
+        window.focus(&self.focus.clone(), cx);
+        cx.notify();
+    }
+
+    pub(crate) fn cycle_fit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.fit_mode {
+            FitMode::None => self.fit_page(&FitPage, window, cx),
+            FitMode::Page => self.fit_width(&FitWidth, window, cx),
+            FitMode::Width => {
+                self.fit_mode = FitMode::None;
+                cx.notify();
+            }
+        }
+    }
+}

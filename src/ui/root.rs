@@ -1,0 +1,929 @@
+use std::{
+    path::PathBuf,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+
+use gpui::{
+    App, AppContext, Context, ExternalPaths, FocusHandle, Focusable, FontFeatures,
+    InteractiveElement, IntoElement, KeyBinding, MouseButton, ParentElement, Render, ScrollHandle,
+    SharedString, StatefulInteractiveElement, Styled, UniformListScrollHandle, Window,
+    WindowControlArea, div, px, uniform_list,
+};
+use swiftleaf::pdf::{PdfDocument, SearchHit};
+
+use crate::{
+    actions::*,
+    recent::RecentFiles,
+    theme::{Palette, Theme, Vibrancy},
+};
+
+use super::{
+    buttons::{icon_button, nav_button, separator, text_button, window_control},
+    page_cache::PageCache,
+    page_view::{PageViewData, SelectionRect, render_page_item},
+    sidebar::{SidebarData, SidebarTab, render_sidebar},
+    text_field::TextField,
+};
+
+const ERROR_DURATION: Duration = Duration::from_millis(2600);
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum ViewMode {
+    Continuous,
+    Single,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum FitMode {
+    None,
+    Page,
+    Width,
+}
+
+pub struct Root {
+    pub(crate) focus: FocusHandle,
+    pub(crate) document: Option<Arc<PdfDocument>>,
+    pub(crate) path: Option<PathBuf>,
+    pub(crate) pending_path: Option<PathBuf>,
+    pub(crate) show_password: bool,
+    pub(crate) show_recent: bool,
+    pub(crate) show_sidebar: bool,
+    pub(crate) show_search: bool,
+    pub(crate) page_editing: bool,
+    pub(crate) theme: Theme,
+    pub(crate) vibrancy: Vibrancy,
+    pub(crate) palette: Palette,
+    pub(crate) zoom: f32,
+    pub(crate) rotation: usize,
+    pub(crate) mode: ViewMode,
+    pub(crate) fit_mode: FitMode,
+    pub(crate) sidebar_tab: SidebarTab,
+    pub(crate) current_page: usize,
+    pub(crate) error: Option<SharedString>,
+    pub(crate) error_epoch: u64,
+    pub(crate) cache: Arc<Mutex<PageCache>>,
+    pub(crate) recent: RecentFiles,
+    pub(crate) search_field: gpui::Entity<TextField>,
+    pub(crate) password_field: gpui::Entity<TextField>,
+    pub(crate) page_field: gpui::Entity<TextField>,
+    pub(crate) search_query: String,
+    pub(crate) hits: Vec<SearchHit>,
+    pub(crate) active_hit: Option<usize>,
+    pub(crate) continuous_scroll: UniformListScrollHandle,
+    pub(crate) single_scroll: ScrollHandle,
+    pub(crate) thumb_scroll: UniformListScrollHandle,
+    pub(crate) selection: Option<SelectionRect>,
+}
+
+impl Root {
+    pub fn new(cx: &mut Context<Self>) -> Self {
+        let theme = Theme::load();
+        let vibrancy = Vibrancy::load();
+        let palette = Palette::for_theme(theme).with_vibrancy(vibrancy);
+        let weak = cx.weak_entity();
+        let search = weak.clone();
+        let password = weak.clone();
+        let page = weak.clone();
+        let search_field = cx.new(|cx| {
+            TextField::new(cx, palette, move |text, app| {
+                let _ = search.update(app, |root, cx| root.on_search_changed(text, cx));
+            })
+        });
+        let password_field = cx.new(|cx| {
+            TextField::new(cx, palette, move |_, app| {
+                let _ = password.update(app, |_, cx| cx.notify());
+            })
+        });
+        let page_field = cx.new(|cx| {
+            TextField::new(cx, palette, move |_, app| {
+                let _ = page.update(app, |_, cx| cx.notify());
+            })
+        });
+        Self {
+            focus: cx.focus_handle(),
+            document: None,
+            path: None,
+            pending_path: None,
+            show_password: false,
+            show_recent: false,
+            show_sidebar: false,
+            show_search: false,
+            page_editing: false,
+            theme,
+            vibrancy,
+            palette,
+            zoom: 1.0,
+            rotation: 0,
+            mode: ViewMode::Continuous,
+            fit_mode: FitMode::None,
+            sidebar_tab: SidebarTab::Outline,
+            current_page: 0,
+            error: None,
+            error_epoch: 0,
+            cache: Arc::new(Mutex::new(PageCache::new())),
+            recent: RecentFiles::load(),
+            search_field,
+            password_field,
+            page_field,
+            search_query: String::new(),
+            hits: Vec::new(),
+            active_hit: None,
+            continuous_scroll: UniformListScrollHandle::new(),
+            single_scroll: ScrollHandle::new(),
+            thumb_scroll: UniformListScrollHandle::new(),
+            selection: None,
+        }
+    }
+
+    pub fn bindings() -> Vec<KeyBinding> {
+        vec![
+            KeyBinding::new("ctrl-o", Open, Some("Swiftleaf")),
+            KeyBinding::new("cmd-o", Open, Some("Swiftleaf")),
+            KeyBinding::new("ctrl-f", Search, Some("Swiftleaf")),
+            KeyBinding::new("cmd-f", Search, Some("Swiftleaf")),
+            KeyBinding::new("ctrl-=", ZoomIn, Some("Swiftleaf")),
+            KeyBinding::new("cmd-=", ZoomIn, Some("Swiftleaf")),
+            KeyBinding::new("ctrl--", ZoomOut, Some("Swiftleaf")),
+            KeyBinding::new("cmd--", ZoomOut, Some("Swiftleaf")),
+            KeyBinding::new("ctrl-0", ResetZoom, Some("Swiftleaf")),
+            KeyBinding::new("cmd-0", ResetZoom, Some("Swiftleaf")),
+            KeyBinding::new("alt-pageup", PreviousPage, Some("Swiftleaf")),
+            KeyBinding::new("alt-pagedown", NextPage, Some("Swiftleaf")),
+            KeyBinding::new("cmd-pageup", PreviousPage, Some("Swiftleaf")),
+            KeyBinding::new("cmd-pagedown", NextPage, Some("Swiftleaf")),
+            KeyBinding::new("alt-home", FirstPage, Some("Swiftleaf")),
+            KeyBinding::new("alt-end", LastPage, Some("Swiftleaf")),
+            KeyBinding::new("cmd-home", FirstPage, Some("Swiftleaf")),
+            KeyBinding::new("cmd-end", LastPage, Some("Swiftleaf")),
+            KeyBinding::new("ctrl-g", GotoPage, Some("Swiftleaf")),
+            KeyBinding::new("cmd-g", GotoPage, Some("Swiftleaf")),
+            KeyBinding::new("ctrl-alt-c", CopyPageText, Some("Swiftleaf")),
+            KeyBinding::new("cmd-alt-c", CopyPageText, Some("Swiftleaf")),
+            KeyBinding::new("ctrl-shift-z", ToggleTheme, Some("Swiftleaf")),
+            KeyBinding::new("cmd-shift-z", ToggleTheme, Some("Swiftleaf")),
+            KeyBinding::new("n", NextPage, Some("Swiftleaf")),
+            KeyBinding::new("p", PreviousPage, Some("Swiftleaf")),
+            KeyBinding::new("g", FirstPage, Some("Swiftleaf")),
+            KeyBinding::new("shift-g", LastPage, Some("Swiftleaf")),
+            KeyBinding::new("d", ToggleTheme, Some("Swiftleaf")),
+        ]
+    }
+
+    pub(crate) fn input_focused(&self, window: &Window, cx: &App) -> bool {
+        self.search_field.read(cx).focus_handle().is_focused(window)
+            || self
+                .password_field
+                .read(cx)
+                .focus_handle()
+                .is_focused(window)
+            || self.page_field.read(cx).focus_handle().is_focused(window)
+    }
+
+    pub(crate) fn page_count(&self) -> usize {
+        self.document.as_ref().map_or(0, |doc| doc.page_count())
+    }
+
+    pub(crate) fn render_scale(&self) -> f32 {
+        self.zoom * 96.0 / 72.0
+    }
+
+    pub(crate) fn show_error(&mut self, message: impl Into<String>, cx: &mut Context<Self>) {
+        self.error_epoch += 1;
+        let epoch = self.error_epoch;
+        self.error = Some(SharedString::from(message.into()));
+        let timer = cx.background_executor().timer(ERROR_DURATION);
+        let weak = cx.weak_entity();
+        cx.spawn(async move |_, app| {
+            timer.await;
+            let _ = weak.update(app, |root: &mut Root, cx| {
+                if root.error_epoch == epoch {
+                    root.error = None;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    pub(crate) fn set_zoom(&mut self, zoom: f32) {
+        self.zoom = zoom.clamp(0.1, 8.0);
+        self.fit_mode = FitMode::None;
+    }
+
+    pub(crate) fn item_height(&self) -> f32 {
+        let Some(document) = self.document.as_ref() else {
+            return 400.0;
+        };
+        let scale = self.render_scale();
+        let mut max_height = 200.0f32;
+        for index in 0..document.page_count() {
+            let page = document.page(index);
+            let height = if self.rotation.is_multiple_of(2) {
+                page.height * scale
+            } else {
+                page.width * scale
+            };
+            max_height = max_height.max(height);
+        }
+        max_height + 48.0
+    }
+}
+
+impl Focusable for Root {
+    fn focus_handle(&self, _cx: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
+fn tabular() -> FontFeatures {
+    FontFeatures(Arc::new(vec![("tnum".to_string(), 1)]))
+}
+
+impl Render for Root {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl gpui::IntoElement {
+        let palette = self.palette;
+        let has_doc = self.document.is_some();
+        let page_count = self.page_count();
+        if self.current_page >= page_count && page_count > 0 {
+            self.current_page = page_count - 1;
+        }
+        let weak = cx.weak_entity();
+
+        let mut root_element = div()
+            .key_context("Swiftleaf")
+            .track_focus(&self.focus)
+            .relative()
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(palette.background)
+            .text_color(palette.text)
+            .on_action(cx.listener(Self::open))
+            .on_action(cx.listener(Self::search))
+            .on_action(cx.listener(Self::zoom_in))
+            .on_action(cx.listener(Self::zoom_out))
+            .on_action(cx.listener(Self::reset_zoom))
+            .on_action(cx.listener(Self::next_page))
+            .on_action(cx.listener(Self::previous_page))
+            .on_action(cx.listener(Self::first_page))
+            .on_action(cx.listener(Self::last_page))
+            .on_action(cx.listener(Self::goto_page))
+            .on_action(cx.listener(Self::copy_page_text))
+            .on_action(cx.listener(Self::toggle_theme))
+            .on_action(cx.listener(Self::toggle_vibrancy))
+            .on_action(cx.listener(Self::rotate))
+            .on_action(cx.listener(Self::export_page))
+            .on_action(cx.listener(Self::print))
+            .on_action(cx.listener(Self::toggle_mode))
+            .on_action(cx.listener(Self::fit_page))
+            .on_action(cx.listener(Self::fit_width))
+            .on_action(cx.listener(Self::next_hit))
+            .on_action(cx.listener(Self::previous_hit))
+            .on_drop::<ExternalPaths>(cx.listener(Self::on_drop))
+            .child(self.top_bar(cx, palette));
+
+        if has_doc {
+            let view = PageViewData {
+                root: weak.clone(),
+                document: self.document.clone(),
+                cache: self.cache.clone(),
+                scale: self.render_scale(),
+                rotation: self.rotation,
+                theme: self.theme,
+                palette,
+                item_height: self.item_height(),
+                hits: self.hits.clone(),
+                active_hit: self.active_hit.map(|index| (self.hits[index].page, index)),
+                show_label: false,
+            };
+            let item_height = view.item_height;
+            let canvas_view = view.clone();
+            let scroll_handle = self.active_scroll_handle();
+            let selection_overlay = self.selection_overlay(scroll_handle);
+
+            let page_area = match self.mode {
+                ViewMode::Continuous => {
+                    let list_view = view.clone();
+                    let list = uniform_list("pages", page_count, move |range, window, cx| {
+                        range
+                            .map(|index| render_page_item(index, &list_view, window, cx))
+                            .collect::<Vec<_>>()
+                    })
+                    .track_scroll(&self.continuous_scroll)
+                    .w_full()
+                    .h_full();
+                    div()
+                        .id("page-scroll-continuous")
+                        .relative()
+                        .size_full()
+                        .overflow_scroll()
+                        .on_scroll_wheel(cx.listener(Self::scroll_wheel))
+                        .on_mouse_down(MouseButton::Left, cx.listener(Self::mouse_down))
+                        .on_mouse_move(cx.listener(Self::mouse_move))
+                        .on_mouse_up(MouseButton::Left, cx.listener(Self::mouse_up))
+                        .on_mouse_up_out(MouseButton::Left, cx.listener(Self::mouse_up))
+                        .children(selection_overlay)
+                        .child(list)
+                }
+                ViewMode::Single => {
+                    let page = render_page_item(self.current_page, &canvas_view, window, cx);
+                    div()
+                        .id("page-scroll-single")
+                        .relative()
+                        .size_full()
+                        .overflow_scroll()
+                        .track_scroll(&self.single_scroll)
+                        .on_scroll_wheel(cx.listener(Self::scroll_wheel))
+                        .on_mouse_down(MouseButton::Left, cx.listener(Self::mouse_down))
+                        .on_mouse_move(cx.listener(Self::mouse_move))
+                        .on_mouse_up(MouseButton::Left, cx.listener(Self::mouse_up))
+                        .on_mouse_up_out(MouseButton::Left, cx.listener(Self::mouse_up))
+                        .children(selection_overlay)
+                        .child(
+                            div()
+                                .w_full()
+                                .min_h(px(item_height))
+                                .flex()
+                                .justify_center()
+                                .child(page),
+                        )
+                }
+            };
+
+            let sidebar = SidebarData {
+                root: weak.clone(),
+                document: self.document.clone(),
+                cache: self.cache.clone(),
+                palette,
+                theme: self.theme,
+                rotation: self.rotation,
+                active_page: self.current_page,
+                thumb_scroll: self.thumb_scroll.clone(),
+            };
+            let show_sidebar = self.show_sidebar;
+            root_element = root_element.child(
+                div()
+                    .flex_1()
+                    .flex()
+                    .min_h(px(0.0))
+                    .children(if show_sidebar {
+                        vec![render_sidebar(&sidebar, self.sidebar_tab).into_any_element()]
+                    } else {
+                        Vec::new()
+                    })
+                    .child(page_area),
+            );
+        } else {
+            let open_root = weak.clone();
+            root_element = root_element.child(
+                div()
+                    .flex_1()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .gap(px(20.0))
+                    .child(
+                        gpui::svg()
+                            .path("icons/document.svg")
+                            .w(px(56.0))
+                            .h(px(56.0))
+                            .text_color(palette.muted),
+                    )
+                    .child(text_button(
+                        open_root,
+                        "open-empty",
+                        "Open…",
+                        false,
+                        palette,
+                        |root, window, cx| root.open(&Open, window, cx),
+                    )),
+            );
+        }
+
+        let recent_visible = self.show_recent;
+        let recent_paths: Vec<PathBuf> = self.recent.paths().to_vec();
+        let password_visible = self.show_password;
+        let search_visible = self.show_search;
+
+        root_element
+            .children(if recent_visible {
+                vec![self.recent_menu(cx, palette, recent_paths)]
+            } else {
+                Vec::new()
+            })
+            .children(if password_visible {
+                vec![self.password_modal(cx, palette)]
+            } else {
+                Vec::new()
+            })
+            .children(if search_visible {
+                vec![self.search_popover(cx, palette)]
+            } else {
+                Vec::new()
+            })
+            .children(if let Some(error) = self.error.clone() {
+                vec![
+                    div()
+                        .absolute()
+                        .bottom(px(24.0))
+                        .left(px(0.0))
+                        .right(px(0.0))
+                        .flex()
+                        .justify_center()
+                        .child(
+                            div()
+                                .px(px(10.0))
+                                .py(px(5.0))
+                                .text_xs()
+                                .text_color(palette.text)
+                                .bg(palette.panel)
+                                .border_1()
+                                .border_color(palette.border)
+                                .rounded(px(4.0))
+                                .child(error),
+                        ),
+                ]
+            } else {
+                Vec::new()
+            })
+    }
+}
+
+impl Root {
+    fn top_bar(&mut self, cx: &mut Context<Self>, palette: Palette) -> impl IntoElement {
+        let weak = cx.weak_entity();
+        let has_doc = self.document.is_some();
+        let page_count = self.page_count();
+        let file_name = self
+            .path
+            .as_ref()
+            .and_then(|path| path.file_name())
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default();
+
+        let left = div()
+            .flex()
+            .items_center()
+            .gap(px(2.0))
+            .child(icon_button(
+                weak.clone(),
+                "sidebar",
+                "icons/sidebar.svg",
+                self.show_sidebar && has_doc,
+                !has_doc,
+                palette,
+                |root, _, cx| root.toggle_sidebar(cx),
+            ))
+            .child(icon_button(
+                weak.clone(),
+                "open",
+                "icons/open.svg",
+                false,
+                false,
+                palette,
+                |root, window, cx| root.open(&Open, window, cx),
+            ))
+            .child(icon_button(
+                weak.clone(),
+                "recent",
+                "icons/recent.svg",
+                self.show_recent,
+                false,
+                palette,
+                |root, _, cx| {
+                    root.show_recent = !root.show_recent;
+                    cx.notify();
+                },
+            ));
+
+        let center: gpui::AnyElement = if has_doc {
+            let indicator: gpui::AnyElement = if self.page_editing {
+                div()
+                    .w(px(48.0))
+                    .h(px(26.0))
+                    .key_context("PageField")
+                    .on_action(cx.listener(Self::confirm_page))
+                    .on_action(cx.listener(Self::cancel_page_edit))
+                    .child(self.page_field.clone())
+                    .into_any_element()
+            } else {
+                let click_root = weak.clone();
+                div()
+                    .id("page-indicator")
+                    .h(px(24.0))
+                    .px(px(6.0))
+                    .flex()
+                    .items_center()
+                    .rounded(px(4.0))
+                    .occlude()
+                    .text_xs()
+                    .text_color(palette.text)
+                    .font_features(tabular())
+                    .hover(move |style| style.bg(palette.hover_overlay))
+                    .on_click(move |_, window, app| {
+                        let _ = click_root.update(app, |root, cx| root.enter_page_edit(window, cx));
+                    })
+                    .child(format!("{} of {}", self.current_page + 1, page_count))
+                    .into_any_element()
+            };
+            div()
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap(px(1.0))
+                .child(
+                    div()
+                        .text_sm()
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .text_color(palette.text)
+                        .child(file_name),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(1.0))
+                        .child(nav_button(
+                            weak.clone(),
+                            "prev-page",
+                            "icons/chevron-left.svg",
+                            false,
+                            palette,
+                            |root, window, cx| root.previous_page(&PreviousPage, window, cx),
+                        ))
+                        .child(indicator)
+                        .child(nav_button(
+                            weak.clone(),
+                            "next-page",
+                            "icons/chevron-right.svg",
+                            false,
+                            palette,
+                            |root, window, cx| root.next_page(&NextPage, window, cx),
+                        )),
+                )
+                .into_any_element()
+        } else {
+            div()
+                .text_sm()
+                .font_weight(gpui::FontWeight::MEDIUM)
+                .text_color(palette.muted)
+                .child("Swiftleaf")
+                .into_any_element()
+        };
+
+        let zoom_label: gpui::AnyElement = if has_doc {
+            let click_root = weak.clone();
+            div()
+                .id("zoom-label")
+                .h(px(28.0))
+                .px(px(6.0))
+                .flex()
+                .items_center()
+                .rounded(px(4.0))
+                .occlude()
+                .text_xs()
+                .text_color(palette.text)
+                .font_features(tabular())
+                .hover(move |style| style.bg(palette.hover_overlay))
+                .active(move |style| style.bg(palette.active_overlay))
+                .on_click(move |_, _, app| {
+                    let _ = click_root.update(app, |root, cx| {
+                        root.set_zoom(1.0);
+                        cx.notify();
+                    });
+                })
+                .child(format!("{:.0}%", self.zoom * 100.0))
+                .into_any_element()
+        } else {
+            div()
+                .h(px(28.0))
+                .px(px(6.0))
+                .flex()
+                .items_center()
+                .opacity(0.45)
+                .text_xs()
+                .font_features(tabular())
+                .child(format!("{:.0}%", self.zoom * 100.0))
+                .into_any_element()
+        };
+
+        let fit_selected = self.fit_mode != FitMode::None;
+        let single_selected = self.mode == ViewMode::Single;
+        let vibrancy_selected = self.vibrancy.is_translucent();
+        let search_selected = self.show_search;
+
+        let right = div()
+            .flex()
+            .items_center()
+            .gap(px(2.0))
+            .ml_auto()
+            .child(icon_button(
+                weak.clone(),
+                "zoom-out",
+                "icons/zoom-out.svg",
+                false,
+                !has_doc,
+                palette,
+                |root, window, cx| root.zoom_out(&ZoomOut, window, cx),
+            ))
+            .child(zoom_label)
+            .child(icon_button(
+                weak.clone(),
+                "zoom-in",
+                "icons/zoom-in.svg",
+                false,
+                !has_doc,
+                palette,
+                |root, window, cx| root.zoom_in(&ZoomIn, window, cx),
+            ))
+            .child(icon_button(
+                weak.clone(),
+                "fit",
+                "icons/fit.svg",
+                fit_selected,
+                !has_doc,
+                palette,
+                |root, window, cx| root.cycle_fit(window, cx),
+            ))
+            .child(icon_button(
+                weak.clone(),
+                "mode",
+                "icons/pages.svg",
+                single_selected,
+                !has_doc,
+                palette,
+                |root, window, cx| root.toggle_mode(&ToggleMode, window, cx),
+            ))
+            .child(icon_button(
+                weak.clone(),
+                "rotate",
+                "icons/rotate.svg",
+                false,
+                !has_doc,
+                palette,
+                |root, window, cx| root.rotate(&Rotate, window, cx),
+            ))
+            .child(icon_button(
+                weak.clone(),
+                "search",
+                "icons/search.svg",
+                search_selected,
+                !has_doc,
+                palette,
+                |root, window, cx| root.toggle_search(window, cx),
+            ))
+            .child(icon_button(
+                weak.clone(),
+                "theme",
+                "icons/theme.svg",
+                false,
+                false,
+                palette,
+                |root, window, cx| root.toggle_theme(&ToggleTheme, window, cx),
+            ))
+            .child(icon_button(
+                weak.clone(),
+                "vibrancy",
+                "icons/vibrancy.svg",
+                vibrancy_selected,
+                false,
+                palette,
+                |root, window, cx| root.toggle_vibrancy(&ToggleVibrancy, window, cx),
+            ))
+            .child(icon_button(
+                weak.clone(),
+                "export",
+                "icons/export.svg",
+                false,
+                !has_doc,
+                palette,
+                |root, window, cx| root.export_page(&ExportPage, window, cx),
+            ))
+            .child(icon_button(
+                weak.clone(),
+                "print",
+                "icons/print.svg",
+                false,
+                !has_doc,
+                palette,
+                |root, window, cx| root.print(&Print, window, cx),
+            ))
+            .child(separator(palette))
+            .child(window_control(
+                "min",
+                WindowControlArea::Min,
+                "icons/minimize.svg",
+                palette,
+            ))
+            .child(window_control(
+                "max",
+                WindowControlArea::Max,
+                "icons/maximize.svg",
+                palette,
+            ))
+            .child(window_control(
+                "close",
+                WindowControlArea::Close,
+                "icons/close.svg",
+                palette,
+            ));
+
+        div()
+            .id("top-bar")
+            .relative()
+            .h(px(48.0))
+            .w_full()
+            .flex()
+            .items_center()
+            .px(px(8.0))
+            .bg(palette.panel)
+            .border_b_1()
+            .border_color(palette.border)
+            .window_control_area(WindowControlArea::Drag)
+            .on_mouse_down(MouseButton::Left, |event, window, cx| {
+                if event.click_count == 2 {
+                    window.zoom_window();
+                    cx.stop_propagation();
+                }
+            })
+            .child(left)
+            .child(right)
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(center),
+            )
+    }
+
+    fn search_popover(&self, cx: &mut Context<Self>, palette: Palette) -> impl IntoElement {
+        let weak = cx.weak_entity();
+        div()
+            .id("search-popover")
+            .absolute()
+            .top(px(52.0))
+            .right(px(12.0))
+            .w(px(280.0))
+            .p(px(6.0))
+            .flex()
+            .items_center()
+            .gap(px(4.0))
+            .bg(palette.panel)
+            .border_1()
+            .border_color(palette.border)
+            .rounded(px(4.0))
+            .occlude()
+            .child(
+                div()
+                    .flex_1()
+                    .key_context("SearchField")
+                    .on_action(cx.listener(Self::confirm_search))
+                    .on_action(cx.listener(Self::cancel_search))
+                    .child(self.search_field.clone()),
+            )
+            .child(nav_button(
+                weak.clone(),
+                "prev-hit",
+                "icons/chevron-left.svg",
+                self.hits.is_empty(),
+                palette,
+                |root, window, cx| root.previous_hit(&PreviousHit, window, cx),
+            ))
+            .child(nav_button(
+                weak,
+                "next-hit",
+                "icons/chevron-right.svg",
+                self.hits.is_empty(),
+                palette,
+                |root, window, cx| root.next_hit(&NextHit, window, cx),
+            ))
+    }
+
+    fn recent_menu(
+        &self,
+        cx: &mut Context<Self>,
+        palette: Palette,
+        paths: Vec<PathBuf>,
+    ) -> impl IntoElement {
+        let weak = cx.weak_entity();
+        let mut menu = div()
+            .id("recent-menu")
+            .absolute()
+            .top(px(52.0))
+            .left(px(8.0))
+            .w(px(380.0))
+            .max_h(px(360.0))
+            .overflow_scroll()
+            .p(px(4.0))
+            .bg(palette.panel)
+            .border_1()
+            .border_color(palette.border)
+            .rounded(px(4.0))
+            .occlude();
+        for path in paths {
+            let root = weak.clone();
+            let label = path.to_string_lossy().into_owned();
+            menu = menu.child(
+                div()
+                    .id(format!("recent-{label}"))
+                    .w_full()
+                    .px(px(8.0))
+                    .py(px(6.0))
+                    .text_sm()
+                    .rounded(px(4.0))
+                    .truncate()
+                    .hover(move |style| style.bg(palette.hover_overlay))
+                    .active(move |style| style.bg(palette.active_overlay))
+                    .on_mouse_down(MouseButton::Left, move |_, _window, cx| {
+                        let _ = root.update(cx, |root, cx| {
+                            root.show_recent = false;
+                            root.open_path(path.clone(), cx);
+                        });
+                    })
+                    .child(label),
+            );
+        }
+        menu
+    }
+
+    fn password_modal(&self, cx: &mut Context<Self>, palette: Palette) -> impl IntoElement {
+        let weak = cx.weak_entity();
+        let field = cx.listener(Self::confirm_password);
+        let cancel = weak.clone();
+        div()
+            .id("password-modal")
+            .absolute()
+            .inset_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(gpui::hsla(0.0, 0.0, 0.0, 0.6))
+            .occlude()
+            .child(
+                div()
+                    .w(px(320.0))
+                    .p(px(16.0))
+                    .flex()
+                    .flex_col()
+                    .gap(px(12.0))
+                    .bg(palette.panel)
+                    .border_1()
+                    .border_color(palette.border)
+                    .rounded(px(4.0))
+                    .shadow(vec![gpui::BoxShadow {
+                        color: gpui::hsla(0.0, 0.0, 0.0, 0.3),
+                        offset: gpui::point(px(0.0), px(8.0)),
+                        blur_radius: px(24.0),
+                        spread_radius: px(0.0),
+                    }])
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .text_color(palette.text)
+                            .child("Password"),
+                    )
+                    .child(
+                        div()
+                            .h(px(30.0))
+                            .key_context("PasswordField")
+                            .on_action(field)
+                            .child(self.password_field.clone()),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .justify_end()
+                            .gap(px(8.0))
+                            .child(text_button(
+                                cancel,
+                                "cancel",
+                                "Cancel",
+                                false,
+                                palette,
+                                |root, _, cx| {
+                                    root.show_password = false;
+                                    root.pending_path = None;
+                                    cx.notify();
+                                },
+                            ))
+                            .child(text_button(
+                                weak.clone(),
+                                "confirm-password",
+                                "Open",
+                                false,
+                                palette,
+                                |root, window, cx| {
+                                    root.confirm_password(&ConfirmPassword, window, cx)
+                                },
+                            )),
+                    ),
+            )
+    }
+}
