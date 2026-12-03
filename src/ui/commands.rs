@@ -11,7 +11,7 @@ use gpui::{
 };
 use swiftleaf::pdf::{OpenError, PdfDocument};
 
-use crate::{actions::*, recent::config_dir, theme::Palette};
+use crate::{actions::*, recent::config_dir};
 
 use super::{
     page_cache::{RenderKey, to_rgba_image},
@@ -321,6 +321,10 @@ impl Root {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.scrollbar_drag {
+            self.scrollbar_drag_move(event, cx);
+            return;
+        }
         if event.pressed_button == Some(MouseButton::Left)
             && let Some(selection) = self.selection.as_mut()
         {
@@ -335,6 +339,7 @@ impl Root {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.scrollbar_drag_end(cx);
         cx.notify();
     }
 
@@ -344,6 +349,9 @@ impl Root {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.settings.progress_bar && self.document.is_some() {
+            cx.notify();
+        }
         if !(event.modifiers.control || event.modifiers.platform) {
             return;
         }
@@ -551,13 +559,9 @@ impl Root {
             return;
         }
         self.theme = self.theme.cycle();
-        self.theme.save();
-        self.palette = Palette::for_theme(self.theme).with_vibrancy(self.vibrancy);
-        let palette = self.palette;
-        for field in [&self.search_field, &self.password_field, &self.page_field] {
-            field.update(cx, |field, cx| field.set_palette(palette, cx));
-        }
-        cx.notify();
+        self.settings.theme = self.theme.id().to_string();
+        self.settings.save();
+        self.refresh_palette(cx);
     }
 
     pub fn toggle_vibrancy(
@@ -570,14 +574,10 @@ impl Root {
             return;
         }
         self.vibrancy = self.vibrancy.cycle();
-        self.vibrancy.save();
+        self.settings.vibrancy = self.vibrancy.id().to_string();
+        self.settings.save();
         window.set_background_appearance(self.vibrancy.into());
-        self.palette = Palette::for_theme(self.theme).with_vibrancy(self.vibrancy);
-        let palette = self.palette;
-        for field in [&self.search_field, &self.password_field, &self.page_field] {
-            field.update(cx, |field, cx| field.set_palette(palette, cx));
-        }
-        cx.notify();
+        self.refresh_palette(cx);
     }
 
     pub fn rotate(&mut self, _: &Rotate, _window: &mut Window, cx: &mut Context<Self>) {

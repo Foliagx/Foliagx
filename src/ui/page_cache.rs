@@ -192,12 +192,6 @@ fn transform_pixels(page: &RenderedPage, rotation: usize, theme: Theme) -> (u32,
                         *channel = 255 - *channel;
                     }
                 }
-                Theme::Sepia => {
-                    let (r, g, b) = (straight[0] as f32, straight[1] as f32, straight[2] as f32);
-                    rgb[0] = (0.393 * r + 0.769 * g + 0.189 * b).min(255.0) as u8;
-                    rgb[1] = (0.349 * r + 0.686 * g + 0.168 * b).min(255.0) as u8;
-                    rgb[2] = (0.272 * r + 0.534 * g + 0.131 * b).min(255.0) as u8;
-                }
                 Theme::Contrast => {
                     for channel in &mut rgb {
                         *channel =

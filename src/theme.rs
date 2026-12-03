@@ -9,7 +9,6 @@ pub enum Theme {
     #[default]
     Dark,
     Light,
-    Sepia,
     Contrast,
 }
 
@@ -17,32 +16,38 @@ impl Theme {
     pub fn cycle(self) -> Self {
         match self {
             Self::Dark => Self::Light,
-            Self::Light => Self::Sepia,
-            Self::Sepia => Self::Contrast,
+            Self::Light => Self::Contrast,
             Self::Contrast => Self::Dark,
         }
     }
 
-    pub fn load() -> Self {
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Dark => "dark",
+            Self::Light => "light",
+            Self::Contrast => "contrast",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Option<Self> {
+        match id {
+            "dark" => Some(Self::Dark),
+            "light" => Some(Self::Light),
+            "contrast" => Some(Self::Contrast),
+            _ => None,
+        }
+    }
+
+    pub fn from_legacy_file() -> Option<Self> {
         match fs::read_to_string(config_dir().join("theme.txt"))
             .unwrap_or_default()
             .trim()
         {
-            "light" => Self::Light,
-            "sepia" => Self::Sepia,
-            "contrast" => Self::Contrast,
-            _ => Self::Dark,
+            "light" => Some(Self::Light),
+            "contrast" => Some(Self::Contrast),
+            "dark" => Some(Self::Dark),
+            _ => None,
         }
-    }
-
-    pub fn save(self) {
-        let name = match self {
-            Self::Dark => "dark",
-            Self::Light => "light",
-            Self::Sepia => "sepia",
-            Self::Contrast => "contrast",
-        };
-        let _ = fs::write(config_dir().join("theme.txt"), name);
     }
 }
 
@@ -67,24 +72,33 @@ impl Vibrancy {
         self != Self::Opaque
     }
 
-    pub fn load() -> Self {
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Opaque => "opaque",
+            Self::Blurred => "blurred",
+            Self::Mica => "mica",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Option<Self> {
+        match id {
+            "blurred" => Some(Self::Blurred),
+            "mica" => Some(Self::Mica),
+            "opaque" => Some(Self::Opaque),
+            _ => None,
+        }
+    }
+
+    pub fn from_legacy_file() -> Option<Self> {
         match fs::read_to_string(config_dir().join("vibrancy.txt"))
             .unwrap_or_default()
             .trim()
         {
-            "blurred" => Self::Blurred,
-            "mica" => Self::Mica,
-            _ => Self::Opaque,
+            "blurred" => Some(Self::Blurred),
+            "mica" => Some(Self::Mica),
+            "opaque" => Some(Self::Opaque),
+            _ => None,
         }
-    }
-
-    pub fn save(self) {
-        let name = match self {
-            Self::Opaque => "opaque",
-            Self::Blurred => "blurred",
-            Self::Mica => "mica",
-        };
-        let _ = fs::write(config_dir().join("vibrancy.txt"), name);
     }
 }
 
@@ -117,43 +131,30 @@ impl Palette {
     pub fn for_theme(theme: Theme) -> Self {
         match theme {
             Theme::Dark => Self {
-                background: gpui::rgb(0x141416),
-                panel: gpui::rgb(0x1b1b1e),
-                surface: gpui::rgb(0x242428),
-                text: gpui::rgb(0xf4f2ed),
-                muted: gpui::rgb(0xa8a6a0),
-                accent: gpui::rgb(0xb8a06a),
+                background: gpui::rgb(0x101113),
+                panel: gpui::rgb(0x17191c),
+                surface: gpui::rgb(0x1f2226),
+                text: gpui::rgb(0xe8eaed),
+                muted: gpui::rgb(0x9aa0a8),
+                accent: gpui::rgb(0xb6bcc6),
                 border: gpui::rgba(0xffffff16),
-                selection: gpui::rgba(0xb8a06a44),
-                highlight: gpui::rgba(0xb8a06a55),
+                selection: gpui::rgba(0xb6bcc62e),
+                highlight: gpui::rgba(0xd7d7d78c),
                 hover_overlay: gpui::rgba(0xffffff14),
                 active_overlay: gpui::rgba(0xffffff26),
             },
             Theme::Light => Self {
-                background: gpui::rgb(0xfaf9f7),
+                background: gpui::rgb(0xf5f5f6),
                 panel: gpui::rgb(0xffffff),
-                surface: gpui::rgb(0xf1efe9),
-                text: gpui::rgb(0x1c1b19),
-                muted: gpui::rgb(0x6f6c65),
-                accent: gpui::rgb(0x8a7440),
+                surface: gpui::rgb(0xe9e9eb),
+                text: gpui::rgb(0x17181a),
+                muted: gpui::rgb(0x6a6f75),
+                accent: gpui::rgb(0x7a8088),
                 border: gpui::rgba(0x00000014),
-                selection: gpui::rgba(0x8a744033),
-                highlight: gpui::rgba(0x8a744044),
+                selection: gpui::rgba(0x7a808833),
+                highlight: gpui::rgba(0x74797e66),
                 hover_overlay: gpui::rgba(0x0000000f),
                 active_overlay: gpui::rgba(0x0000001f),
-            },
-            Theme::Sepia => Self {
-                background: gpui::rgb(0xf7f1e6),
-                panel: gpui::rgb(0xfdf9f0),
-                surface: gpui::rgb(0xefe6d6),
-                text: gpui::rgb(0x3b3228),
-                muted: gpui::rgb(0x7d6f5d),
-                accent: gpui::rgb(0x9a7c4a),
-                border: gpui::rgba(0x5a46321f),
-                selection: gpui::rgba(0x9a7c4a33),
-                highlight: gpui::rgba(0x9a7c4a44),
-                hover_overlay: gpui::rgba(0x5a463212),
-                active_overlay: gpui::rgba(0x5a463224),
             },
             Theme::Contrast => Self {
                 background: gpui::rgb(0x050505),
@@ -161,10 +162,10 @@ impl Palette {
                 surface: gpui::rgb(0x181818),
                 text: gpui::rgb(0xffffff),
                 muted: gpui::rgb(0xd6d6d6),
-                accent: gpui::rgb(0xd8c189),
+                accent: gpui::rgb(0xc0c5cc),
                 border: gpui::rgba(0xffffff33),
-                selection: gpui::rgba(0xd8c18944),
-                highlight: gpui::rgba(0xd8c18966),
+                selection: gpui::rgba(0xc0c5cc55),
+                highlight: gpui::rgba(0xd7d7d780),
                 hover_overlay: gpui::rgba(0xffffff1f),
                 active_overlay: gpui::rgba(0xffffff38),
             },

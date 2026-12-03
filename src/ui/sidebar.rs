@@ -1,20 +1,29 @@
 use std::sync::{Arc, Mutex};
 
 use gpui::{
-    AnyElement, InteractiveElement, IntoElement, MouseButton, ParentElement,
-    StatefulInteractiveElement, Styled, UniformListScrollHandle, WeakEntity, div, px, uniform_list,
+    AnyElement, App, InteractiveElement, IntoElement, MouseButton, ParentElement,
+    StatefulInteractiveElement, Styled, UniformListScrollHandle, WeakEntity, div, img, px,
+    uniform_list,
 };
 use swiftleaf::pdf::{OutlineItem, PdfDocument};
 
 use crate::theme::{Palette, Theme};
 
 use super::{
-    page_cache::PageCache,
-    page_view::{PageViewData, render_page_item},
+    page_cache::{ImageKey, PageCache, RenderKey, to_render_image},
     root::Root,
 };
 
 pub const THUMB_SCALE: f32 = 0.25 * 96.0 / 72.0;
+
+/// Sidebar thumbnails layout (Apple Preview rhythm).
+/// 12px outer padding, 10px gap between items, hairline frame around each
+/// page, muted page number centered underneath with a 4px gap.
+const SIDEBAR_PADDING: f32 = 12.0;
+const THUMB_GAP_Y: f32 = 10.0;
+const THUMB_FRAME_GAP: f32 = 4.0;
+const THUMB_MAX_W: f32 = 200.0 - 2.0 * SIDEBAR_PADDING;
+const THUMB_MAX_H: f32 = 184.0;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SidebarTab {
@@ -48,32 +57,40 @@ pub fn render_sidebar(data: &SidebarData, tab: SidebarTab) -> impl IntoElement {
             .id("outline-scroll")
             .flex_1()
             .overflow_scroll()
-            .px(px(4.0))
-            .py(px(8.0))
+            .px(px(SIDEBAR_PADDING))
+            .py(px(SIDEBAR_PADDING))
             .children(outline_rows(&outline, 0, data))
             .into_any_element(),
         SidebarTab::Thumbnails => {
             let count = data.document.as_ref().map_or(0, |doc| doc.page_count());
-            let view = PageViewData {
-                root: data.root.clone(),
-                document: data.document.clone(),
-                cache: data.cache.clone(),
-                scale: THUMB_SCALE,
-                rotation: data.rotation,
-                theme: data.theme,
-                palette: data.palette,
-                item_height: 132.0,
-                hits: Vec::new(),
-                active_hit: None,
-                show_label: true,
-            };
-            uniform_list("thumbnails", count, move |range, window, cx| {
+            let doc = data.document.clone();
+            let cache = data.cache.clone();
+            let rotation = data.rotation;
+            let theme = data.theme;
+            let thumb_palette = data.palette;
+            let thumb_root = data.root.clone();
+            let active = data.active_page;
+            uniform_list("thumbnails", count, move |range, _window, cx| {
                 range
-                    .map(|index| render_page_item(index, &view, window, cx))
+                    .map(|index| {
+                        thumbnail_item(
+                            index,
+                            active,
+                            &doc,
+                            &cache,
+                            rotation,
+                            theme,
+                            thumb_palette,
+                            &thumb_root,
+                            cx,
+                        )
+                    })
                     .collect::<Vec<_>>()
             })
             .track_scroll(&data.thumb_scroll)
             .flex_1()
+            .px(px(SIDEBAR_PADDING))
+            .pt(px(SIDEBAR_PADDING))
             .into_any_element()
         }
     };
@@ -162,6 +179,119 @@ fn tab_button(
         )
 }
 
+#[allow(clippy::too_many_arguments)]
+fn thumbnail_item(
+    index: usize,
+    active_page: usize,
+    document: &Option<Arc<PdfDocument>>,
+    cache: &Arc<Mutex<PageCache>>,
+    rotation: usize,
+    theme: Theme,
+    palette: Palette,
+    root: &WeakEntity<Root>,
+    cx: &mut App,
+) -> AnyElement {
+    let Some(document) = document.as_ref() else {
+        return div().into_any_element();
+    };
+
+    let key = RenderKey::new(index, THUMB_SCALE);
+    let image_key = ImageKey::new(key, rotation, theme);
+    let mut cache = cache.lock().expect("page cache lock");
+    let image = if let Some(image) = cache.image(image_key) {
+        Some(image)
+    } else if let Some(raw) = cache.raw(key) {
+        let image = to_render_image(&raw, rotation, theme);
+        cache.insert_image(image_key, image.clone());
+        Some(image)
+    } else {
+        None
+    };
+    drop(cache);
+    if image.is_none() {
+        let root = root.clone();
+        let _ = root.update(cx, |root, cx| root.ensure_rendered(index, key, cx));
+    }
+
+    let page = document.page(index);
+    let (w, h) = thumbnail_display_size(page.width, page.height, rotation);
+
+    let selected = active_page == index;
+    let frame_border = if selected {
+        palette.accent
+    } else {
+        palette.border
+    };
+    let frame_fill = if selected {
+        palette.selection
+    } else {
+        gpui::rgba(0x00000000)
+    };
+    let label_color = if selected {
+        palette.accent
+    } else {
+        palette.muted
+    };
+
+    let page_frame = div()
+        .w(px(w))
+        .h(px(h))
+        .flex()
+        .items_center()
+        .justify_center()
+        .bg(frame_fill)
+        .border_1()
+        .border_color(frame_border)
+        .child(if let Some(image) = image {
+            img(image).w_full().h_full().into_any_element()
+        } else {
+            div()
+                .text_xs()
+                .text_color(gpui::rgb(0x505050))
+                .child(format!("Page {}...", index + 1))
+                .into_any_element()
+        });
+
+    let label = format!("{}", index + 1);
+    let click_root = root.clone();
+    div()
+        .id(("thumbnail", index))
+        .w_full()
+        .pb(px(THUMB_GAP_Y))
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .rounded(px(4.0))
+        .hover(move |style| style.bg(palette.hover_overlay))
+        .active(move |style| style.bg(palette.active_overlay))
+        .on_click(move |_, window, cx| {
+            let _ = click_root.update(cx, |root, cx| root.go_to_page(index, window, cx));
+        })
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap(px(THUMB_FRAME_GAP))
+                .child(page_frame)
+                .child(div().text_xs().text_color(label_color).child(label)),
+        )
+        .into_any_element()
+}
+
+/// Display size (px) of a page thumbnail at `THUMB_SCALE`, fitted inside the
+/// sidebar thumbnail box (`THUMB_MAX_W` x `THUMB_MAX_H`), honoring rotation.
+fn thumbnail_display_size(page_width: f32, page_height: f32, rotation: usize) -> (f32, f32) {
+    let (w, h) = if rotation.is_multiple_of(2) {
+        (page_width * THUMB_SCALE, page_height * THUMB_SCALE)
+    } else {
+        (page_height * THUMB_SCALE, page_width * THUMB_SCALE)
+    };
+    let fit = (THUMB_MAX_W / w).min(THUMB_MAX_H / h).min(1.0);
+    (w * fit, h * fit)
+}
+
 fn outline_rows(items: &[OutlineItem], depth: usize, data: &SidebarData) -> Vec<AnyElement> {
     let mut rows = Vec::new();
     for item in items {
@@ -171,8 +301,8 @@ fn outline_rows(items: &[OutlineItem], depth: usize, data: &SidebarData) -> Vec<
         let row = div()
             .id(format!("outline-{page}-{}", item.title))
             .w_full()
-            .px(px(8.0 + 12.0 * depth as f32))
-            .py(px(6.0))
+            .px(px(10.0 + 16.0 * depth as f32))
+            .py(px(8.0))
             .rounded(px(4.0))
             .text_sm()
             .truncate()
@@ -199,4 +329,39 @@ fn outline_rows(items: &[OutlineItem], depth: usize, data: &SidebarData) -> Vec<
         rows.extend(outline_rows(&item.children, depth + 1, data));
     }
     rows
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // US Letter portrait (612 x 792 pt) at THUMB_SCALE fills the height cap.
+    #[test]
+    fn thumbnail_portrait_fills_height_cap() {
+        let (w, h) = thumbnail_display_size(612.0, 792.0, 0);
+        let expected_w = 612.0 * THUMB_SCALE * (THUMB_MAX_H / (792.0 * THUMB_SCALE));
+        assert!((w - expected_w).abs() < 0.01, "width {w}");
+        assert!((h - THUMB_MAX_H).abs() < 0.001, "height {h}");
+        assert!(w <= THUMB_MAX_W && h <= THUMB_MAX_H);
+    }
+
+    // Landscape pages rotate into portrait bounds and never exceed the box.
+    #[test]
+    fn thumbnail_rotated_landscape_fits_box() {
+        let (w, h) = thumbnail_display_size(792.0, 612.0, 1);
+        assert!(w <= THUMB_MAX_W && h <= THUMB_MAX_H, "{w} x {h}");
+        assert!(h > w, "rotated landscape should be portrait: {w} x {h}");
+    }
+
+    // The 90-degree rotations preserve the page aspect ratio.
+    #[test]
+    fn thumbnail_rotation_swaps_dimensions() {
+        let (w0, h0) = thumbnail_display_size(800.0, 600.0, 0);
+        let (w1, h1) = thumbnail_display_size(800.0, 600.0, 1);
+        assert!(w0 <= THUMB_MAX_W && h0 <= THUMB_MAX_H && w1 <= THUMB_MAX_W && h1 <= THUMB_MAX_H);
+        assert!(
+            (h1 / w1 - w0 / h0).abs() < 0.01,
+            "rotated aspect should match: {w1}/{h1} vs {w0}/{h0}"
+        );
+    }
 }

@@ -1,0 +1,13 @@
+Vendored fonts
+==============
+
+IBM Plex Sans (Regular, Medium)
+IBM Plex Serif (Regular)
+Copyright (c) 2017 IBM Corp. with Reserved Font Name "Plex"
+Licensed under the SIL Open Font License, Version 1.1 (see LICENSE-IBMPlexSans.txt
+and LICENSE-IBMPlexSerif.txt).
+
+JetBrains Mono (Regular)
+Copyright 2020 The JetBrains Mono Project Authors
+(https://github.com/JetBrains/JetBrainsMono)
+Licensed under the SIL Open Font License, Version 1.1 (see LICENSE-JetBrainsMono.txt).

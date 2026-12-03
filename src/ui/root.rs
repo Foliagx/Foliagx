@@ -1,12 +1,14 @@
 use std::{
+    cell::RefCell,
     path::PathBuf,
+    rc::Rc,
     sync::{Arc, Mutex},
     time::Duration,
 };
 
 use gpui::{
     App, AppContext, Context, ExternalPaths, FocusHandle, Focusable, FontFeatures,
-    InteractiveElement, IntoElement, KeyBinding, MouseButton, ParentElement, Render, ScrollHandle,
+    InteractiveElement, IntoElement, MouseButton, ParentElement, Render, ScrollHandle,
     SharedString, StatefulInteractiveElement, Styled, UniformListScrollHandle, Window,
     WindowControlArea, div, px, uniform_list,
 };
@@ -15,13 +17,17 @@ use swiftleaf::pdf::{PdfDocument, SearchHit};
 use crate::{
     actions::*,
     recent::RecentFiles,
+    settings::Settings,
     theme::{Palette, Theme, Vibrancy},
 };
 
 use super::{
     buttons::{icon_button, nav_button, separator, text_button, window_control},
+    extensions::{CommandStore, PanelStore, ThemeRegistry, ThemeStore},
     page_cache::PageCache,
     page_view::{PageViewData, SelectionRect, render_page_item},
+    progress::TrackBounds,
+    settings::{keybinding_rows, panel_registry},
     sidebar::{SidebarData, SidebarTab, render_sidebar},
     text_field::TextField,
 };
@@ -50,10 +56,15 @@ pub struct Root {
     pub(crate) show_recent: bool,
     pub(crate) show_sidebar: bool,
     pub(crate) show_search: bool,
+    pub(crate) show_settings: bool,
+    pub(crate) settings_focus: FocusHandle,
     pub(crate) page_editing: bool,
     pub(crate) theme: Theme,
     pub(crate) vibrancy: Vibrancy,
     pub(crate) palette: Palette,
+    pub(crate) settings: Settings,
+    pub(crate) themes: ThemeStore,
+    pub(crate) panels: PanelStore,
     pub(crate) zoom: f32,
     pub(crate) rotation: usize,
     pub(crate) mode: ViewMode,
@@ -74,13 +85,20 @@ pub struct Root {
     pub(crate) single_scroll: ScrollHandle,
     pub(crate) thumb_scroll: UniformListScrollHandle,
     pub(crate) selection: Option<SelectionRect>,
+    pub(crate) track_bounds: TrackBounds,
+    pub(crate) scrollbar_drag: bool,
+    pub(crate) scrollbar_hover: Option<f32>,
 }
 
 impl Root {
     pub fn new(cx: &mut Context<Self>) -> Self {
-        let theme = Theme::load();
-        let vibrancy = Vibrancy::load();
-        let palette = Palette::for_theme(theme).with_vibrancy(vibrancy);
+        let settings = Settings::load();
+        let theme = Theme::from_id(&settings.theme).unwrap_or_default();
+        let vibrancy = Vibrancy::from_id(&settings.vibrancy).unwrap_or_default();
+        let themes = super::extensions::ThemeStore::with_builtins();
+        let palette = themes
+            .palette_for(&settings.theme, vibrancy)
+            .unwrap_or_else(|| Palette::for_theme(theme).with_vibrancy(vibrancy));
         let weak = cx.weak_entity();
         let search = weak.clone();
         let password = weak.clone();
@@ -100,6 +118,12 @@ impl Root {
                 let _ = page.update(app, |_, cx| cx.notify());
             })
         });
+        let commands = CommandStore::with_builtins();
+        let mut panels = panel_registry();
+        panels.register(Box::new(super::settings::KeybindingsSection {
+            rows: keybinding_rows(&commands),
+        }));
+        let settings_focus = cx.focus_handle();
         Self {
             focus: cx.focus_handle(),
             document: None,
@@ -109,10 +133,15 @@ impl Root {
             show_recent: false,
             show_sidebar: false,
             show_search: false,
+            show_settings: false,
+            settings_focus,
             page_editing: false,
             theme,
             vibrancy,
             palette,
+            settings,
+            themes,
+            panels,
             zoom: 1.0,
             rotation: 0,
             mode: ViewMode::Continuous,
@@ -133,41 +162,10 @@ impl Root {
             single_scroll: ScrollHandle::new(),
             thumb_scroll: UniformListScrollHandle::new(),
             selection: None,
+            track_bounds: Rc::new(RefCell::new(None)),
+            scrollbar_drag: false,
+            scrollbar_hover: None,
         }
-    }
-
-    pub fn bindings() -> Vec<KeyBinding> {
-        vec![
-            KeyBinding::new("ctrl-o", Open, Some("Swiftleaf")),
-            KeyBinding::new("cmd-o", Open, Some("Swiftleaf")),
-            KeyBinding::new("ctrl-f", Search, Some("Swiftleaf")),
-            KeyBinding::new("cmd-f", Search, Some("Swiftleaf")),
-            KeyBinding::new("ctrl-=", ZoomIn, Some("Swiftleaf")),
-            KeyBinding::new("cmd-=", ZoomIn, Some("Swiftleaf")),
-            KeyBinding::new("ctrl--", ZoomOut, Some("Swiftleaf")),
-            KeyBinding::new("cmd--", ZoomOut, Some("Swiftleaf")),
-            KeyBinding::new("ctrl-0", ResetZoom, Some("Swiftleaf")),
-            KeyBinding::new("cmd-0", ResetZoom, Some("Swiftleaf")),
-            KeyBinding::new("alt-pageup", PreviousPage, Some("Swiftleaf")),
-            KeyBinding::new("alt-pagedown", NextPage, Some("Swiftleaf")),
-            KeyBinding::new("cmd-pageup", PreviousPage, Some("Swiftleaf")),
-            KeyBinding::new("cmd-pagedown", NextPage, Some("Swiftleaf")),
-            KeyBinding::new("alt-home", FirstPage, Some("Swiftleaf")),
-            KeyBinding::new("alt-end", LastPage, Some("Swiftleaf")),
-            KeyBinding::new("cmd-home", FirstPage, Some("Swiftleaf")),
-            KeyBinding::new("cmd-end", LastPage, Some("Swiftleaf")),
-            KeyBinding::new("ctrl-g", GotoPage, Some("Swiftleaf")),
-            KeyBinding::new("cmd-g", GotoPage, Some("Swiftleaf")),
-            KeyBinding::new("ctrl-alt-c", CopyPageText, Some("Swiftleaf")),
-            KeyBinding::new("cmd-alt-c", CopyPageText, Some("Swiftleaf")),
-            KeyBinding::new("ctrl-shift-z", ToggleTheme, Some("Swiftleaf")),
-            KeyBinding::new("cmd-shift-z", ToggleTheme, Some("Swiftleaf")),
-            KeyBinding::new("n", NextPage, Some("Swiftleaf")),
-            KeyBinding::new("p", PreviousPage, Some("Swiftleaf")),
-            KeyBinding::new("g", FirstPage, Some("Swiftleaf")),
-            KeyBinding::new("shift-g", LastPage, Some("Swiftleaf")),
-            KeyBinding::new("d", ToggleTheme, Some("Swiftleaf")),
-        ]
     }
 
     pub(crate) fn input_focused(&self, window: &Window, cx: &App) -> bool {
@@ -237,12 +235,13 @@ impl Focusable for Root {
     }
 }
 
-fn tabular() -> FontFeatures {
+pub(crate) fn tabular() -> FontFeatures {
     FontFeatures(Arc::new(vec![("tnum".to_string(), 1)]))
 }
 
 impl Render for Root {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl gpui::IntoElement {
+        window.set_rem_size(px(self.settings.font_size()));
         let palette = self.palette;
         let has_doc = self.document.is_some();
         let page_count = self.page_count();
@@ -281,8 +280,12 @@ impl Render for Root {
             .on_action(cx.listener(Self::fit_width))
             .on_action(cx.listener(Self::next_hit))
             .on_action(cx.listener(Self::previous_hit))
-            .on_drop::<ExternalPaths>(cx.listener(Self::on_drop))
-            .child(self.top_bar(cx, palette));
+            .on_drop::<ExternalPaths>(cx.listener(Self::on_drop));
+
+        if let Some(family) = self.settings.font_family_name() {
+            root_element = root_element.font_family(family);
+        }
+        root_element = root_element.child(self.top_bar(cx, palette));
 
         if has_doc {
             let view = PageViewData {
@@ -303,7 +306,7 @@ impl Render for Root {
             let scroll_handle = self.active_scroll_handle();
             let selection_overlay = self.selection_overlay(scroll_handle);
 
-            let page_area = match self.mode {
+            let scroll_area = match self.mode {
                 ViewMode::Continuous => {
                     let list_view = view.clone();
                     let list = uniform_list("pages", page_count, move |range, window, cx| {
@@ -351,6 +354,11 @@ impl Render for Root {
                         )
                 }
             };
+            let page_area = div()
+                .relative()
+                .size_full()
+                .child(scroll_area)
+                .children(self.progress_overlay(cx, palette));
 
             let sidebar = SidebarData {
                 root: weak.clone(),
@@ -421,6 +429,11 @@ impl Render for Root {
             })
             .children(if search_visible {
                 vec![self.search_popover(cx, palette)]
+            } else {
+                Vec::new()
+            })
+            .children(if self.show_settings {
+                vec![self.settings_overlay(cx, palette).into_any_element()]
             } else {
                 Vec::new()
             })
@@ -710,6 +723,15 @@ impl Root {
                 !has_doc,
                 palette,
                 |root, window, cx| root.print(&Print, window, cx),
+            ))
+            .child(icon_button(
+                weak.clone(),
+                "settings",
+                "icons/settings.svg",
+                self.show_settings,
+                false,
+                palette,
+                |root, window, cx| root.toggle_settings(window, cx),
             ))
             .child(separator(palette))
             .child(window_control(
