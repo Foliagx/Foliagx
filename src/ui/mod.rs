@@ -1,5 +1,6 @@
 mod buttons;
 mod commands;
+mod controls;
 pub(crate) mod extensions;
 pub mod icons;
 mod page_cache;

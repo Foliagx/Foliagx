@@ -22,7 +22,6 @@ pub const THUMB_SCALE: f32 = 0.25 * 96.0 / 72.0;
 const SIDEBAR_PADDING: f32 = 12.0;
 const THUMB_GAP_Y: f32 = 10.0;
 const THUMB_FRAME_GAP: f32 = 4.0;
-const THUMB_MAX_W: f32 = 200.0 - 2.0 * SIDEBAR_PADDING;
 const THUMB_MAX_H: f32 = 184.0;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -41,6 +40,7 @@ pub struct SidebarData {
     pub rotation: usize,
     pub active_page: usize,
     pub thumb_scroll: UniformListScrollHandle,
+    pub sidebar_width: f32,
 }
 
 pub fn render_sidebar(data: &SidebarData, tab: SidebarTab) -> impl IntoElement {
@@ -70,6 +70,7 @@ pub fn render_sidebar(data: &SidebarData, tab: SidebarTab) -> impl IntoElement {
             let thumb_palette = data.palette;
             let thumb_root = data.root.clone();
             let active = data.active_page;
+            let thumb_max_w = data.sidebar_width - 2.0 * SIDEBAR_PADDING;
             uniform_list("thumbnails", count, move |range, _window, cx| {
                 range
                     .map(|index| {
@@ -82,6 +83,7 @@ pub fn render_sidebar(data: &SidebarData, tab: SidebarTab) -> impl IntoElement {
                             theme,
                             thumb_palette,
                             &thumb_root,
+                            thumb_max_w,
                             cx,
                         )
                     })
@@ -96,7 +98,7 @@ pub fn render_sidebar(data: &SidebarData, tab: SidebarTab) -> impl IntoElement {
     };
 
     div()
-        .w(px(200.0))
+        .w(px(data.sidebar_width))
         .h_full()
         .flex()
         .flex_col()
@@ -189,6 +191,7 @@ fn thumbnail_item(
     theme: Theme,
     palette: Palette,
     root: &WeakEntity<Root>,
+    thumb_max_w: f32,
     cx: &mut App,
 ) -> AnyElement {
     let Some(document) = document.as_ref() else {
@@ -214,7 +217,7 @@ fn thumbnail_item(
     }
 
     let page = document.page(index);
-    let (w, h) = thumbnail_display_size(page.width, page.height, rotation);
+    let (w, h) = thumbnail_display_size(page.width, page.height, rotation, thumb_max_w);
 
     let selected = active_page == index;
     let frame_border = if selected {
@@ -282,14 +285,19 @@ fn thumbnail_item(
 }
 
 /// Display size (px) of a page thumbnail at `THUMB_SCALE`, fitted inside the
-/// sidebar thumbnail box (`THUMB_MAX_W` x `THUMB_MAX_H`), honoring rotation.
-fn thumbnail_display_size(page_width: f32, page_height: f32, rotation: usize) -> (f32, f32) {
+/// sidebar thumbnail box (`thumb_max_w` x `THUMB_MAX_H`), honoring rotation.
+fn thumbnail_display_size(
+    page_width: f32,
+    page_height: f32,
+    rotation: usize,
+    thumb_max_w: f32,
+) -> (f32, f32) {
     let (w, h) = if rotation.is_multiple_of(2) {
         (page_width * THUMB_SCALE, page_height * THUMB_SCALE)
     } else {
         (page_height * THUMB_SCALE, page_width * THUMB_SCALE)
     };
-    let fit = (THUMB_MAX_W / w).min(THUMB_MAX_H / h).min(1.0);
+    let fit = (thumb_max_w / w).min(THUMB_MAX_H / h).min(1.0);
     (w * fit, h * fit)
 }
 
@@ -336,30 +344,37 @@ fn outline_rows(items: &[OutlineItem], depth: usize, data: &SidebarData) -> Vec<
 mod tests {
     use super::*;
 
+    const DEFAULT_THUMB_MAX_W: f32 = 200.0 - 2.0 * SIDEBAR_PADDING;
+
     // US Letter portrait (612 x 792 pt) at THUMB_SCALE fills the height cap.
     #[test]
     fn thumbnail_portrait_fills_height_cap() {
-        let (w, h) = thumbnail_display_size(612.0, 792.0, 0);
+        let (w, h) = thumbnail_display_size(612.0, 792.0, 0, DEFAULT_THUMB_MAX_W);
         let expected_w = 612.0 * THUMB_SCALE * (THUMB_MAX_H / (792.0 * THUMB_SCALE));
         assert!((w - expected_w).abs() < 0.01, "width {w}");
         assert!((h - THUMB_MAX_H).abs() < 0.001, "height {h}");
-        assert!(w <= THUMB_MAX_W && h <= THUMB_MAX_H);
+        assert!(w <= DEFAULT_THUMB_MAX_W && h <= THUMB_MAX_H);
     }
 
     // Landscape pages rotate into portrait bounds and never exceed the box.
     #[test]
     fn thumbnail_rotated_landscape_fits_box() {
-        let (w, h) = thumbnail_display_size(792.0, 612.0, 1);
-        assert!(w <= THUMB_MAX_W && h <= THUMB_MAX_H, "{w} x {h}");
+        let (w, h) = thumbnail_display_size(792.0, 612.0, 1, DEFAULT_THUMB_MAX_W);
+        assert!(w <= DEFAULT_THUMB_MAX_W && h <= THUMB_MAX_H, "{w} x {h}");
         assert!(h > w, "rotated landscape should be portrait: {w} x {h}");
     }
 
     // The 90-degree rotations preserve the page aspect ratio.
     #[test]
     fn thumbnail_rotation_swaps_dimensions() {
-        let (w0, h0) = thumbnail_display_size(800.0, 600.0, 0);
-        let (w1, h1) = thumbnail_display_size(800.0, 600.0, 1);
-        assert!(w0 <= THUMB_MAX_W && h0 <= THUMB_MAX_H && w1 <= THUMB_MAX_W && h1 <= THUMB_MAX_H);
+        let (w0, h0) = thumbnail_display_size(800.0, 600.0, 0, DEFAULT_THUMB_MAX_W);
+        let (w1, h1) = thumbnail_display_size(800.0, 600.0, 1, DEFAULT_THUMB_MAX_W);
+        assert!(
+            w0 <= DEFAULT_THUMB_MAX_W
+                && h0 <= THUMB_MAX_H
+                && w1 <= DEFAULT_THUMB_MAX_W
+                && h1 <= THUMB_MAX_H
+        );
         assert!(
             (h1 / w1 - w0 / h0).abs() < 0.01,
             "rotated aspect should match: {w1}/{h1} vs {w0}/{h0}"
