@@ -9,6 +9,17 @@ cargo build
 cargo test
 ```
 
+## Development loop
+
+GPUI has no live-reload support, so UI iteration runs on an auto rebuild-and-relaunch loop. Theme, vibrancy and recent-file state persist across restarts, so a relaunch reopens your last context. The window appears on the desktop on every save.
+
+```sh
+cargo install cargo-watch
+cargo watch -x run
+```
+
+On Windows with the LLVM-MinGW toolchain, keep its `bin` directory first on `PATH` before running the loop.
+
 ## Code style
 
 - Run `cargo fmt` and `cargo clippy -- -D warnings` before opening a pull request.
