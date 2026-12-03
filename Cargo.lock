@@ -5629,6 +5629,7 @@ dependencies = [
 name = "swiftleaf"
 version = "0.1.0"
 dependencies = [
+ "embed-resource",
  "euclid 0.22.14",
  "futures",
  "gpui",
@@ -5638,6 +5639,7 @@ dependencies = [
  "lopdf 0.47.0",
  "pdf-extract",
  "rayon",
+ "resvg",
  "rust-embed",
  "serde",
  "serde_json",
