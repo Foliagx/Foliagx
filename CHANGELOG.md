@@ -14,5 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Continuous and single-page scrolling with cursor-anchored zoom from 10% to 800%.
 - Text selection, copy and full-text search with highlights.
 - Password-protected PDF support for common encryption schemes.
-- Dark, light, sepia and contrast themes with keyboard shortcuts aligned to darkpdf.
+- Dark, light and contrast themes with keyboard shortcuts aligned to darkpdf.
+- Settings panel with theme, vibrancy, interface font and size controls.
+- Scrollbar-embedded reading progress with page bubble and drag-to-jump.
 - Recent files list and system print.

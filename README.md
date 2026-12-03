@@ -27,7 +27,8 @@
 - Full-text search with highlights
 - Outline navigation and on-demand thumbnails
 - System print and recent files
-- Dark, light, sepia and contrast themes
+- Dark, light and contrast themes
+- Adjustable interface font and size
 
 ## Install
 
