@@ -91,6 +91,7 @@ impl Root {
             self.current_page = self.page_for_ratio(ratio);
         }
         cx.notify();
+        self.prefetch_neighbors(cx);
     }
 
     pub(crate) fn scrollbar_mouse_down(

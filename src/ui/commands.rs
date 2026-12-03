@@ -206,6 +206,26 @@ impl Root {
         }
         window.refresh();
         cx.notify();
+        self.prefetch_neighbors(cx);
+    }
+
+    pub(crate) fn prefetch_neighbors(&mut self, cx: &mut Context<Self>) {
+        let count = self.page_count();
+        if count == 0 {
+            return;
+        }
+        let page = self.current_page;
+        let mut targets = Vec::new();
+        if page > 0 {
+            targets.push(page - 1);
+        }
+        if page + 1 < count {
+            targets.push(page + 1);
+        }
+        for index in targets {
+            let key = RenderKey::new(index, self.render_scale());
+            self.ensure_rendered(index, key, cx);
+        }
     }
 
     fn go_to_hit(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
