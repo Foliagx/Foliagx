@@ -8,18 +8,18 @@ use crate::{
 pub struct ThemeEntry {
     pub id: &'static str,
     pub label: &'static str,
-    pub factory: fn(Vibrancy) -> Palette,
+    pub factory: fn(Vibrancy, f32) -> Palette,
 }
 
 pub trait ThemeRegistry {
     fn register(&mut self, entry: ThemeEntry);
     fn themes(&self) -> &[ThemeEntry];
 
-    fn palette_for(&self, id: &str, vibrancy: Vibrancy) -> Option<Palette> {
+    fn palette_for(&self, id: &str, vibrancy: Vibrancy, opacity: f32) -> Option<Palette> {
         self.themes()
             .iter()
             .find(|entry| entry.id == id)
-            .map(|entry| (entry.factory)(vibrancy))
+            .map(|entry| (entry.factory)(vibrancy, opacity))
     }
 }
 
@@ -41,9 +41,11 @@ impl ThemeStore {
                 id,
                 label,
                 factory: match theme {
-                    Theme::Dark => |v| Palette::for_theme(Theme::Dark).with_vibrancy(v),
-                    Theme::Light => |v| Palette::for_theme(Theme::Light).with_vibrancy(v),
-                    Theme::Contrast => |v| Palette::for_theme(Theme::Contrast).with_vibrancy(v),
+                    Theme::Dark => |v, o| Palette::for_theme(Theme::Dark).with_vibrancy(v, o),
+                    Theme::Light => |v, o| Palette::for_theme(Theme::Light).with_vibrancy(v, o),
+                    Theme::Contrast => {
+                        |v, o| Palette::for_theme(Theme::Contrast).with_vibrancy(v, o)
+                    }
                 },
             });
         }

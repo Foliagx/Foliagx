@@ -48,6 +48,13 @@ fn main() {
                         let mut root = Root::new(cx);
                         if let Some(path) = initial_path.clone() {
                             root.open_path(path, cx);
+                        } else if root.settings.restore_last_document
+                            && let Some(last) = root.settings.last_document.clone()
+                        {
+                            let path = PathBuf::from(last);
+                            if path.exists() {
+                                root.open_path(path, cx);
+                            }
                         }
                         root
                     })

@@ -172,11 +172,12 @@ impl Palette {
         }
     }
 
-    pub fn with_vibrancy(mut self, vibrancy: Vibrancy) -> Self {
+    pub fn with_vibrancy(mut self, vibrancy: Vibrancy, opacity: f32) -> Self {
         if vibrancy.is_translucent() {
-            self.background.a = 0.72;
-            self.panel.a = 0.85;
-            self.surface.a = 0.88;
+            let opacity = opacity.clamp(0.1, 1.0);
+            self.background.a = 0.72 * opacity;
+            self.panel.a = 0.85 * opacity;
+            self.surface.a = 0.88 * opacity;
         }
         self
     }

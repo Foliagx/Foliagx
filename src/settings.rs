@@ -7,6 +7,12 @@ use crate::recent::config_dir;
 pub const MIN_FONT_SIZE: f32 = 12.0;
 pub const MAX_FONT_SIZE: f32 = 18.0;
 
+pub const MIN_VIBRANCY_OPACITY: f32 = 0.1;
+pub const MAX_VIBRANCY_OPACITY: f32 = 1.0;
+
+pub const MIN_THUMBNAIL_WIDTH: f32 = 160.0;
+pub const MAX_THUMBNAIL_WIDTH: f32 = 320.0;
+
 pub const FONT_SYSTEM: &str = "system";
 pub const FONT_PLEX_SANS: &str = "plex-sans";
 pub const FONT_PLEX_SERIF: &str = "plex-serif";
@@ -17,9 +23,13 @@ pub const FONT_JETBRAINS_MONO: &str = "jetbrains-mono";
 pub struct Settings {
     pub theme: String,
     pub vibrancy: String,
+    pub vibrancy_opacity: f32,
     pub font_family: String,
     pub font_size: f32,
     pub progress_bar: bool,
+    pub thumbnail_width: f32,
+    pub restore_last_document: bool,
+    pub last_document: Option<String>,
 }
 
 impl Default for Settings {
@@ -27,9 +37,13 @@ impl Default for Settings {
         Self {
             theme: "dark".to_string(),
             vibrancy: "opaque".to_string(),
+            vibrancy_opacity: 1.0,
             font_family: FONT_SYSTEM.to_string(),
             font_size: 16.0,
             progress_bar: true,
+            thumbnail_width: 200.0,
+            restore_last_document: false,
+            last_document: None,
         }
     }
 }
@@ -59,8 +73,22 @@ impl Settings {
         }
     }
 
+    pub fn serialize(&self) -> String {
+        serde_json::to_string_pretty(self).unwrap_or_default()
+    }
+
     pub fn font_size(&self) -> f32 {
         self.font_size.clamp(MIN_FONT_SIZE, MAX_FONT_SIZE)
+    }
+
+    pub fn vibrancy_opacity(&self) -> f32 {
+        self.vibrancy_opacity
+            .clamp(MIN_VIBRANCY_OPACITY, MAX_VIBRANCY_OPACITY)
+    }
+
+    pub fn thumbnail_width(&self) -> f32 {
+        self.thumbnail_width
+            .clamp(MIN_THUMBNAIL_WIDTH, MAX_THUMBNAIL_WIDTH)
     }
 
     pub fn font_family_name(&self) -> Option<&'static str> {

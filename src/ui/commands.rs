@@ -111,6 +111,8 @@ impl Root {
                 self.sidebar_tab = SidebarTab::Outline;
                 self.cache.lock().expect("page cache lock").clear();
                 self.recent.add(&path);
+                self.settings.last_document = Some(path.to_string_lossy().into_owned());
+                self.save_settings();
                 cx.spawn(async move |this, app| {
                     let _ = this.update(app, |_, cx| cx.notify());
                 })

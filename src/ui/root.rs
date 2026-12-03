@@ -58,6 +58,11 @@ pub struct Root {
     pub(crate) show_search: bool,
     pub(crate) show_settings: bool,
     pub(crate) settings_focus: FocusHandle,
+    pub(crate) settings_search: gpui::Entity<TextField>,
+    pub(crate) settings_category: super::settings::SettingsCategory,
+    pub(crate) slider_drag: Option<(super::controls::SliderKind, super::controls::BoundsCell)>,
+    pub(crate) pending_background_apply: bool,
+    pub(crate) last_settings_json: String,
     pub(crate) page_editing: bool,
     pub(crate) theme: Theme,
     pub(crate) vibrancy: Vibrancy,
@@ -97,8 +102,10 @@ impl Root {
         let vibrancy = Vibrancy::from_id(&settings.vibrancy).unwrap_or_default();
         let themes = super::extensions::ThemeStore::with_builtins();
         let palette = themes
-            .palette_for(&settings.theme, vibrancy)
-            .unwrap_or_else(|| Palette::for_theme(theme).with_vibrancy(vibrancy));
+            .palette_for(&settings.theme, vibrancy, settings.vibrancy_opacity())
+            .unwrap_or_else(|| {
+                Palette::for_theme(theme).with_vibrancy(vibrancy, settings.vibrancy_opacity())
+            });
         let weak = cx.weak_entity();
         let search = weak.clone();
         let password = weak.clone();
@@ -124,7 +131,13 @@ impl Root {
             rows: keybinding_rows(&commands),
         }));
         let settings_focus = cx.focus_handle();
-        Self {
+        let settings_search_weak = weak.clone();
+        let settings_search = cx.new(|cx| {
+            TextField::new(cx, palette, move |_, app| {
+                let _ = settings_search_weak.update(app, |_, cx| cx.notify());
+            })
+        });
+        let mut root = Self {
             focus: cx.focus_handle(),
             document: None,
             path: None,
@@ -135,6 +148,11 @@ impl Root {
             show_search: false,
             show_settings: false,
             settings_focus,
+            settings_search,
+            settings_category: super::settings::SettingsCategory::Appearance,
+            slider_drag: None,
+            pending_background_apply: false,
+            last_settings_json: String::new(),
             page_editing: false,
             theme,
             vibrancy,
@@ -165,7 +183,9 @@ impl Root {
             track_bounds: Rc::new(RefCell::new(None)),
             scrollbar_drag: false,
             scrollbar_hover: None,
-        }
+        };
+        root.spawn_settings_watcher(cx);
+        root
     }
 
     pub(crate) fn input_focused(&self, window: &Window, cx: &App) -> bool {
@@ -242,6 +262,10 @@ pub(crate) fn tabular() -> FontFeatures {
 impl Render for Root {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl gpui::IntoElement {
         window.set_rem_size(px(self.settings.font_size()));
+        if self.pending_background_apply {
+            window.set_background_appearance(self.vibrancy.into());
+            self.pending_background_apply = false;
+        }
         let palette = self.palette;
         let has_doc = self.document.is_some();
         let page_count = self.page_count();
@@ -369,6 +393,7 @@ impl Render for Root {
                 rotation: self.rotation,
                 active_page: self.current_page,
                 thumb_scroll: self.thumb_scroll.clone(),
+                sidebar_width: self.settings.thumbnail_width(),
             };
             let show_sidebar = self.show_sidebar;
             root_element = root_element.child(
