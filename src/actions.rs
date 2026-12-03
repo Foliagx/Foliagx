@@ -31,5 +31,6 @@ actions!(
         CancelPage,
         ToggleSidebar,
         ToggleSearch,
+        CloseSettings,
     ]
 );

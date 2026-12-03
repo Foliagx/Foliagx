@@ -1,5 +1,6 @@
 mod actions;
 mod recent;
+mod settings;
 mod theme;
 mod ui;
 
@@ -12,31 +13,29 @@ use gpui::{
 use gpui_platform::application;
 
 use crate::{
-    actions::*,
+    settings::Settings,
     theme::Vibrancy,
-    ui::{Root, icons::IconAssets},
+    ui::{Root, extensions::CommandRegistry, icons},
 };
 
 fn main() {
     let initial_path = std::env::args_os().nth(1).map(PathBuf::from);
     application()
-        .with_assets(IconAssets)
+        .with_assets(icons::IconAssets)
         .run(move |cx: &mut App| {
-            let mut bindings = Root::bindings();
-            bindings.extend([
-                KeyBinding::new("enter", ConfirmSearch, Some("SearchField")),
-                KeyBinding::new("escape", CancelSearch, Some("SearchField")),
-                KeyBinding::new("enter", ConfirmPassword, Some("PasswordField")),
-                KeyBinding::new("enter", ConfirmPage, Some("PageField")),
-                KeyBinding::new("escape", CancelPage, Some("PageField")),
-            ]);
+            let _ = cx.text_system().add_fonts(icons::embedded_font_files());
+            let settings = Settings::load();
+            let registry = crate::ui::extensions::CommandStore::with_builtins();
+            let bindings: Vec<KeyBinding> = registry.key_bindings();
             cx.bind_keys(bindings);
 
             let bounds = Bounds::centered(None, size(px(1200.0), px(800.0)), cx);
             cx.open_window(
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
-                    window_background: Vibrancy::load().into(),
+                    window_background: Vibrancy::from_id(&settings.vibrancy)
+                        .unwrap_or_default()
+                        .into(),
                     titlebar: Some(TitlebarOptions {
                         appears_transparent: true,
                         title: Some(SharedString::from("Swiftleaf")),
