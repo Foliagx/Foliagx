@@ -8,9 +8,9 @@ use std::{
 
 use gpui::{
     App, AppContext, Context, ExternalPaths, FocusHandle, Focusable, FontFeatures,
-    InteractiveElement, IntoElement, MouseButton, ParentElement, Render, ScrollHandle,
-    SharedString, StatefulInteractiveElement, Styled, UniformListScrollHandle, Window,
-    WindowControlArea, div, px, uniform_list,
+    InteractiveElement, IntoElement, MouseButton, MouseMoveEvent, MouseUpEvent, ParentElement,
+    Render, ScrollHandle, SharedString, StatefulInteractiveElement, Styled,
+    UniformListScrollHandle, Window, WindowControlArea, div, px, uniform_list,
 };
 use swiftleaf::pdf::{PdfDocument, SearchHit};
 
@@ -23,6 +23,7 @@ use crate::{
 
 use super::{
     buttons::{icon_button, nav_button, separator, text_button, window_control},
+    controls::tooltip_view,
     extensions::{CommandStore, PanelStore, ThemeRegistry, ThemeStore},
     page_cache::PageCache,
     page_view::{PageViewData, SelectionRect, render_page_item},
@@ -61,6 +62,7 @@ pub struct Root {
     pub(crate) settings_search: gpui::Entity<TextField>,
     pub(crate) settings_category: super::settings::SettingsCategory,
     pub(crate) slider_drag: Option<(super::controls::SliderKind, super::controls::BoundsCell)>,
+    pub(crate) open_menu: Option<&'static str>,
     pub(crate) pending_background_apply: bool,
     pub(crate) last_settings_json: String,
     pub(crate) page_editing: bool,
@@ -151,6 +153,7 @@ impl Root {
             settings_search,
             settings_category: super::settings::SettingsCategory::Appearance,
             slider_drag: None,
+            open_menu: None,
             pending_background_apply: false,
             last_settings_json: String::new(),
             page_editing: false,
@@ -304,7 +307,36 @@ impl Render for Root {
             .on_action(cx.listener(Self::fit_width))
             .on_action(cx.listener(Self::next_hit))
             .on_action(cx.listener(Self::previous_hit))
-            .on_drop::<ExternalPaths>(cx.listener(Self::on_drop));
+            .on_drop::<ExternalPaths>(cx.listener(Self::on_drop))
+            .on_mouse_move(cx.listener(|root, event: &MouseMoveEvent, _, cx| {
+                if root.slider_drag.is_some() {
+                    root.slider_drag_move(event.position.x, cx);
+                } else if root.scrollbar_drag {
+                    root.scrollbar_drag_move(event, cx);
+                }
+            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|root, _: &MouseUpEvent, _, cx| {
+                    root.slider_drag_end();
+                    root.scrollbar_drag_end(cx);
+                }),
+            )
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|root, _: &MouseUpEvent, _, cx| {
+                    root.slider_drag_end();
+                    root.scrollbar_drag_end(cx);
+                }),
+            )
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|root, _, _, cx| {
+                    if root.open_menu.take().is_some() {
+                        cx.notify();
+                    }
+                }),
+            );
 
         if let Some(family) = self.settings.font_family_name() {
             root_element = root_element.font_family(family);
@@ -431,6 +463,7 @@ impl Render for Root {
                         "Open…",
                         false,
                         palette,
+                        "Open PDF",
                         |root, window, cx| root.open(&Open, window, cx),
                     )),
             );
@@ -513,6 +546,7 @@ impl Root {
                 self.show_sidebar && has_doc,
                 !has_doc,
                 palette,
+                "Toggle Sidebar",
                 |root, _, cx| root.toggle_sidebar(cx),
             ))
             .child(icon_button(
@@ -522,6 +556,7 @@ impl Root {
                 false,
                 false,
                 palette,
+                "Open PDF",
                 |root, window, cx| root.open(&Open, window, cx),
             ))
             .child(icon_button(
@@ -531,6 +566,7 @@ impl Root {
                 self.show_recent,
                 false,
                 palette,
+                "Recent Files",
                 |root, _, cx| {
                     root.show_recent = !root.show_recent;
                     cx.notify();
@@ -561,6 +597,7 @@ impl Root {
                     .text_color(palette.text)
                     .font_features(tabular())
                     .hover(move |style| style.bg(palette.hover_overlay))
+                    .tooltip(move |_, cx| tooltip_view("Go to Page", palette, cx))
                     .on_click(move |_, window, app| {
                         let _ = click_root.update(app, |root, cx| root.enter_page_edit(window, cx));
                     })
@@ -590,6 +627,7 @@ impl Root {
                             "icons/chevron-left.svg",
                             false,
                             palette,
+                            "Previous Page",
                             |root, window, cx| root.previous_page(&PreviousPage, window, cx),
                         ))
                         .child(indicator)
@@ -599,6 +637,7 @@ impl Root {
                             "icons/chevron-right.svg",
                             false,
                             palette,
+                            "Next Page",
                             |root, window, cx| root.next_page(&NextPage, window, cx),
                         )),
                 )
@@ -627,6 +666,7 @@ impl Root {
                 .font_features(tabular())
                 .hover(move |style| style.bg(palette.hover_overlay))
                 .active(move |style| style.bg(palette.active_overlay))
+                .tooltip(move |_, cx| tooltip_view("Reset Zoom", palette, cx))
                 .on_click(move |_, _, app| {
                     let _ = click_root.update(app, |root, cx| {
                         root.set_zoom(1.0);
@@ -665,6 +705,7 @@ impl Root {
                 false,
                 !has_doc,
                 palette,
+                "Zoom Out",
                 |root, window, cx| root.zoom_out(&ZoomOut, window, cx),
             ))
             .child(zoom_label)
@@ -675,6 +716,7 @@ impl Root {
                 false,
                 !has_doc,
                 palette,
+                "Zoom In",
                 |root, window, cx| root.zoom_in(&ZoomIn, window, cx),
             ))
             .child(icon_button(
@@ -684,6 +726,7 @@ impl Root {
                 fit_selected,
                 !has_doc,
                 palette,
+                "Fit Page or Width",
                 |root, window, cx| root.cycle_fit(window, cx),
             ))
             .child(icon_button(
@@ -693,6 +736,7 @@ impl Root {
                 single_selected,
                 !has_doc,
                 palette,
+                "Toggle View Mode",
                 |root, window, cx| root.toggle_mode(&ToggleMode, window, cx),
             ))
             .child(icon_button(
@@ -702,6 +746,7 @@ impl Root {
                 false,
                 !has_doc,
                 palette,
+                "Rotate",
                 |root, window, cx| root.rotate(&Rotate, window, cx),
             ))
             .child(icon_button(
@@ -711,6 +756,7 @@ impl Root {
                 search_selected,
                 !has_doc,
                 palette,
+                "Search",
                 |root, window, cx| root.toggle_search(window, cx),
             ))
             .child(icon_button(
@@ -720,6 +766,7 @@ impl Root {
                 false,
                 false,
                 palette,
+                "Toggle Theme",
                 |root, window, cx| root.toggle_theme(&ToggleTheme, window, cx),
             ))
             .child(icon_button(
@@ -729,6 +776,7 @@ impl Root {
                 vibrancy_selected,
                 false,
                 palette,
+                "Toggle Transparency",
                 |root, window, cx| root.toggle_vibrancy(&ToggleVibrancy, window, cx),
             ))
             .child(icon_button(
@@ -738,6 +786,7 @@ impl Root {
                 false,
                 !has_doc,
                 palette,
+                "Export Page",
                 |root, window, cx| root.export_page(&ExportPage, window, cx),
             ))
             .child(icon_button(
@@ -747,6 +796,7 @@ impl Root {
                 false,
                 !has_doc,
                 palette,
+                "Print",
                 |root, window, cx| root.print(&Print, window, cx),
             ))
             .child(icon_button(
@@ -756,6 +806,7 @@ impl Root {
                 self.show_settings,
                 false,
                 palette,
+                "Settings",
                 |root, window, cx| root.toggle_settings(window, cx),
             ))
             .child(separator(palette))
@@ -764,18 +815,21 @@ impl Root {
                 WindowControlArea::Min,
                 "icons/minimize.svg",
                 palette,
+                "Minimize",
             ))
             .child(window_control(
                 "max",
                 WindowControlArea::Max,
                 "icons/maximize.svg",
                 palette,
+                "Maximize",
             ))
             .child(window_control(
                 "close",
                 WindowControlArea::Close,
                 "icons/close.svg",
                 palette,
+                "Close",
             ));
 
         div()
@@ -840,6 +894,7 @@ impl Root {
                 "icons/chevron-left.svg",
                 self.hits.is_empty(),
                 palette,
+                "Previous Match",
                 |root, window, cx| root.previous_hit(&PreviousHit, window, cx),
             ))
             .child(nav_button(
@@ -848,6 +903,7 @@ impl Root {
                 "icons/chevron-right.svg",
                 self.hits.is_empty(),
                 palette,
+                "Next Match",
                 |root, window, cx| root.next_hit(&NextHit, window, cx),
             ))
     }
@@ -954,6 +1010,7 @@ impl Root {
                                 "Cancel",
                                 false,
                                 palette,
+                                "Cancel",
                                 |root, _, cx| {
                                     root.show_password = false;
                                     root.pending_path = None;
@@ -966,6 +1023,7 @@ impl Root {
                                 "Open",
                                 false,
                                 palette,
+                                "Open",
                                 |root, window, cx| {
                                     root.confirm_password(&ConfirmPassword, window, cx)
                                 },

@@ -5,6 +5,7 @@ use gpui::{
 
 use crate::theme::Palette;
 
+use super::controls::tooltip_view;
 use super::root::Root;
 
 type ButtonAction = Box<dyn Fn(&mut Root, &mut Window, &mut Context<Root>)>;
@@ -57,17 +58,25 @@ fn base_button(
 
 fn finish(
     button: Stateful<Div>,
+    _id: &'static str,
     root: WeakEntity<Root>,
     disabled: bool,
     action: ButtonAction,
+    tooltip: &'static str,
+    palette: Palette,
 ) -> Stateful<Div> {
-    button.on_click(move |_: &ClickEvent, window, app| {
+    let mut button = button.on_click(move |_: &ClickEvent, window, app| {
         if !disabled {
             let _ = root.update(app, |root, cx| action(root, window, cx));
         }
-    })
+    });
+    if !tooltip.is_empty() {
+        button = button.tooltip(move |_, cx| tooltip_view(tooltip, palette, cx));
+    }
+    button
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn icon_button(
     root: WeakEntity<Root>,
     id: &'static str,
@@ -75,6 +84,7 @@ pub fn icon_button(
     selected: bool,
     disabled: bool,
     palette: Palette,
+    tooltip: &'static str,
     action: impl Fn(&mut Root, &mut Window, &mut Context<Root>) + 'static,
 ) -> impl IntoElement {
     let color = if selected {
@@ -98,7 +108,16 @@ pub fn icon_button(
     } else {
         rgba(0x00000000)
     });
-    finish(button, root, disabled, Box::new(action)).child(icon(icon_path, color.into()))
+    finish(
+        button,
+        id,
+        root,
+        disabled,
+        Box::new(action),
+        tooltip,
+        palette,
+    )
+    .child(icon(icon_path, color.into()))
 }
 
 pub fn nav_button(
@@ -107,6 +126,7 @@ pub fn nav_button(
     icon_path: &'static str,
     disabled: bool,
     palette: Palette,
+    tooltip: &'static str,
     action: impl Fn(&mut Root, &mut Window, &mut Context<Root>) + 'static,
 ) -> impl IntoElement {
     let button = base_button(
@@ -116,7 +136,16 @@ pub fn nav_button(
         palette.hover_overlay.into(),
         palette,
     );
-    finish(button, root, disabled, Box::new(action)).child(icon(icon_path, palette.muted.into()))
+    finish(
+        button,
+        id,
+        root,
+        disabled,
+        Box::new(action),
+        tooltip,
+        palette,
+    )
+    .child(icon(icon_path, palette.muted.into()))
 }
 
 pub fn text_button(
@@ -125,6 +154,7 @@ pub fn text_button(
     label: &'static str,
     disabled: bool,
     palette: Palette,
+    tooltip: &'static str,
     action: impl Fn(&mut Root, &mut Window, &mut Context<Root>) + 'static,
 ) -> impl IntoElement {
     let button = div()
@@ -153,7 +183,16 @@ pub fn text_button(
                 style.bg(palette.active_overlay)
             }
         });
-    finish(button, root, disabled, Box::new(action)).child(label)
+    finish(
+        button,
+        id,
+        root,
+        disabled,
+        Box::new(action),
+        tooltip,
+        palette,
+    )
+    .child(label)
 }
 
 pub fn window_control(
@@ -161,6 +200,7 @@ pub fn window_control(
     area: gpui::WindowControlArea,
     icon_path: &'static str,
     palette: Palette,
+    tooltip: &'static str,
 ) -> impl IntoElement {
     div()
         .id(format!("btn-{id}"))
@@ -175,6 +215,7 @@ pub fn window_control(
         .window_control_area(area)
         .hover(move |style| style.bg(palette.hover_overlay))
         .active(move |style| style.bg(palette.active_overlay))
+        .tooltip(move |_, cx| tooltip_view(tooltip, palette, cx))
         .child(icon(icon_path, palette.muted.into()))
 }
 

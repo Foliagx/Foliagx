@@ -10,6 +10,7 @@ use swiftleaf::pdf::{OutlineItem, PdfDocument};
 use crate::theme::{Palette, Theme};
 
 use super::{
+    controls::tooltip_view,
     page_cache::{ImageKey, PageCache, RenderKey, to_render_image},
     root::Root,
 };
@@ -148,6 +149,10 @@ fn tab_button(
     } else {
         palette.muted
     };
+    let tooltip = match tab {
+        SidebarTab::Outline => "Outline",
+        SidebarTab::Thumbnails => "Thumbnails",
+    };
     div()
         .id(format!("sidebar-tab-{id}"))
         .w(px(28.0))
@@ -169,6 +174,7 @@ fn tab_button(
             }
         })
         .active(move |style| style.bg(palette.active_overlay))
+        .tooltip(move |_, cx| tooltip_view(tooltip, palette, cx))
         .on_mouse_down(MouseButton::Left, move |_, _, cx| {
             let _ = root.update(cx, |root, cx| root.set_sidebar_tab(tab, cx));
         })

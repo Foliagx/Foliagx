@@ -4,9 +4,8 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, Context, InteractiveElement, IntoElement, MouseButton, MouseMoveEvent,
-    MouseUpEvent, ParentElement, SharedString, StatefulInteractiveElement, Styled, div, hsla, px,
-    rgba,
+    AnyElement, Context, InteractiveElement, IntoElement, MouseButton, ParentElement, SharedString,
+    StatefulInteractiveElement, Styled, div, hsla, px, rgba,
 };
 
 use crate::{
@@ -22,8 +21,8 @@ use crate::{
 use super::{
     buttons::text_button,
     controls::{
-        BoundsCell, SliderKind, inline_option, option_row, section_shell, slider,
-        slider_value_label, switch_row,
+        BoundsCell, SliderKind, option_row, section_shell, select_menu, slider, slider_value_label,
+        switch_row,
     },
     extensions::{CommandStore, PanelSection, PanelStore, ThemeRegistry},
     root::Root,
@@ -208,6 +207,8 @@ impl Root {
         cx: &mut Context<Self>,
     ) {
         self.show_settings = false;
+        self.slider_drag = None;
+        self.open_menu = None;
         window.focus(&self.focus.clone(), cx);
         cx.notify();
     }
@@ -503,12 +504,11 @@ impl Root {
             .justify_center()
             .bg(hsla(0.0, 0.0, 0.0, 0.35))
             .occlude()
-            .on_mouse_move(cx.listener(|root, event: &MouseMoveEvent, _, cx| {
-                root.slider_drag_move(event.position.x, cx)
-            }))
-            .on_mouse_up(
+            .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|root, _: &MouseUpEvent, _, _| root.slider_drag_end()),
+                cx.listener(|root, _, window, cx| {
+                    root.close_settings(&CloseSettings, window, cx);
+                }),
             )
             .child(
                 div()
@@ -533,7 +533,9 @@ impl Root {
                         spread_radius: px(0.0),
                     }])
                     .on_mouse_down(gpui::MouseButton::Left, move |_, window, cx| {
+                        cx.stop_propagation();
                         let _ = backdrop_root.update(cx, |root, cx| {
+                            root.open_menu = None;
                             let focus = root.settings_focus.clone();
                             window.focus(&focus, cx);
                         });
@@ -579,48 +581,47 @@ impl Root {
             SettingsCategory::Appearance => {
                 let mut rows = Vec::new();
                 if included(&["Theme", "Color scheme for the interface."]) {
-                    let mut themes = div().flex().items_center().gap(px(12.0));
-                    for entry in self.themes.themes() {
-                        let option_root = cx.weak_entity();
-                        let id = entry.id;
-                        themes = themes.child(inline_option(
-                            option_root,
-                            id,
-                            entry.label,
-                            self.theme.id() == id,
-                            palette,
-                            |root, _, cx| root.set_theme_id(id, cx),
-                        ));
-                    }
+                    let options = self
+                        .themes
+                        .themes()
+                        .iter()
+                        .map(|entry| (entry.id, entry.label))
+                        .collect();
+                    let control = select_menu(
+                        weak.clone(),
+                        "theme",
+                        options,
+                        self.theme.id(),
+                        self.open_menu == Some("theme"),
+                        palette,
+                        |root, id, _, cx| root.set_theme_id(id, cx),
+                    );
                     rows.push(
-                        option_row("Theme", "Color scheme for the interface.", palette, themes)
+                        option_row("Theme", "Color scheme for the interface.", palette, control)
                             .into_any_element(),
                     );
                 }
                 if included(&["Transparency", "Window material: opaque, blurred, or mica."]) {
-                    let vibrancies: [(&'static str, &'static str); 3] = [
+                    let options = vec![
                         ("opaque", "Opaque"),
                         ("blurred", "Blurred"),
                         ("mica", "Mica"),
                     ];
-                    let mut vibrancy_row = div().flex().items_center().gap(px(12.0));
-                    for (id, label) in vibrancies {
-                        let option_root = cx.weak_entity();
-                        vibrancy_row = vibrancy_row.child(inline_option(
-                            option_root,
-                            id,
-                            label,
-                            self.vibrancy.id() == id,
-                            palette,
-                            |root, window, cx| root.set_vibrancy_id(id, window, cx),
-                        ));
-                    }
+                    let control = select_menu(
+                        weak.clone(),
+                        "vibrancy",
+                        options,
+                        self.vibrancy.id(),
+                        self.open_menu == Some("vibrancy"),
+                        palette,
+                        |root, id, window, cx| root.set_vibrancy_id(id, window, cx),
+                    );
                     rows.push(
                         option_row(
                             "Transparency",
                             "Window material: opaque, blurred, or mica.",
                             palette,
-                            vibrancy_row,
+                            control,
                         )
                         .into_any_element(),
                     );
@@ -661,31 +662,27 @@ impl Root {
             SettingsCategory::Typography => {
                 let mut rows = Vec::new();
                 if included(&["Font", "UI typeface used across the interface."]) {
-                    let fonts: [(&'static str, &'static str); 4] = [
+                    let options = vec![
                         (FONT_SYSTEM, "System"),
                         (FONT_PLEX_SANS, "Plex Sans"),
                         (FONT_PLEX_SERIF, "Plex Serif"),
                         (FONT_JETBRAINS_MONO, "JetBrains Mono"),
                     ];
-                    let mut font_options = div().flex().flex_wrap().items_center().gap(px(12.0));
-                    for (id, label) in fonts {
-                        let option_root = cx.weak_entity();
-                        let selected = self.settings.font_family == id;
-                        font_options = font_options.child(inline_option(
-                            option_root,
-                            id,
-                            label,
-                            selected,
-                            palette,
-                            |root, _, cx| root.set_font_family(id, cx),
-                        ));
-                    }
+                    let control = select_menu(
+                        weak.clone(),
+                        "font",
+                        options,
+                        &self.settings.font_family,
+                        self.open_menu == Some("font"),
+                        palette,
+                        |root, id, _, cx| root.set_font_family(id, cx),
+                    );
                     rows.push(
                         option_row(
                             "Font",
                             "UI typeface used across the interface.",
                             palette,
-                            font_options,
+                            control,
                         )
                         .into_any_element(),
                     );
@@ -708,6 +705,7 @@ impl Root {
                                     "\u{2212}",
                                     size <= MIN_FONT_SIZE,
                                     palette,
+                                    "Decrease font size",
                                     |root, _, cx| root.step_font_size(-1.0, cx),
                                 ))
                                 .child(
@@ -726,6 +724,7 @@ impl Root {
                                     "+",
                                     size >= MAX_FONT_SIZE,
                                     palette,
+                                    "Increase font size",
                                     |root, _, cx| root.step_font_size(1.0, cx),
                                 )),
                         )
@@ -827,6 +826,7 @@ impl Root {
                                 "Open",
                                 false,
                                 palette,
+                                "Open settings.json",
                                 |root, _, cx| root.open_settings_json(cx),
                             ),
                         )
