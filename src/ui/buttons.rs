@@ -1,6 +1,6 @@
 use gpui::{
-    ClickEvent, Context, Div, InteractiveElement, IntoElement, ParentElement, Stateful,
-    StatefulInteractiveElement, Styled, WeakEntity, Window, div, px, rgba, svg,
+    ClickEvent, Context, CursorStyle, Div, InteractiveElement, IntoElement, ParentElement,
+    Stateful, StatefulInteractiveElement, Styled, WeakEntity, Window, div, px, rgba, svg,
 };
 
 use crate::theme::Palette;
@@ -38,6 +38,7 @@ fn base_button(
         .items_center()
         .justify_center()
         .rounded(px(4.0))
+        .cursor(CursorStyle::PointingHand)
         .occlude()
         .opacity(if disabled { 0.45 } else { 1.0 })
         .hover(move |style| {
@@ -167,6 +168,7 @@ pub fn text_button(
         .rounded(px(4.0))
         .text_sm()
         .text_color(palette.text)
+        .cursor(CursorStyle::PointingHand)
         .occlude()
         .opacity(if disabled { 0.45 } else { 1.0 })
         .hover(move |style| {
@@ -210,6 +212,7 @@ pub fn window_control(
         .items_center()
         .justify_center()
         .rounded(px(4.0))
+        .cursor(CursorStyle::PointingHand)
         .occlude()
         .text_color(palette.muted)
         .window_control_area(area)

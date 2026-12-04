@@ -1,7 +1,7 @@
 use std::sync::{Arc, Mutex};
 
 use gpui::{
-    AnyElement, App, InteractiveElement, IntoElement, MouseButton, ParentElement,
+    AnyElement, App, CursorStyle, InteractiveElement, IntoElement, MouseButton, ParentElement,
     StatefulInteractiveElement, Styled, UniformListScrollHandle, WeakEntity, div, img, px,
     uniform_list,
 };
@@ -174,6 +174,7 @@ fn tab_button(
             }
         })
         .active(move |style| style.bg(palette.active_overlay))
+        .cursor(CursorStyle::PointingHand)
         .tooltip(move |_, cx| tooltip_view(tooltip, palette, cx))
         .on_mouse_down(MouseButton::Left, move |_, _, cx| {
             let _ = root.update(cx, |root, cx| root.set_sidebar_tab(tab, cx));
@@ -252,7 +253,7 @@ fn thumbnail_item(
             div()
                 .text_xs()
                 .text_color(palette.muted)
-                .child(format!("Page {}...", index + 1))
+                .child(format!("Page {}", index + 1))
                 .into_any_element()
         });
 
@@ -267,6 +268,7 @@ fn thumbnail_item(
         .items_center()
         .justify_center()
         .rounded(px(4.0))
+        .cursor(CursorStyle::PointingHand)
         .hover(move |style| style.bg(palette.hover_overlay))
         .active(move |style| style.bg(palette.active_overlay))
         .on_click(move |_, window, cx| {
@@ -335,6 +337,7 @@ fn outline_rows(items: &[OutlineItem], depth: usize, data: &SidebarData) -> Vec<
                 }
             })
             .active(move |style| style.bg(data.palette.active_overlay))
+            .cursor(CursorStyle::PointingHand)
             .on_mouse_down(MouseButton::Left, move |_, window, cx| {
                 let _ = root.update(cx, |root, cx| root.go_to_page(page, window, cx));
             })

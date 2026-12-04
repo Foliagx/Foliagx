@@ -1,9 +1,9 @@
 use std::ops::Range;
 
 use gpui::{
-    App, Bounds, Context, ElementInputHandler, Entity, EntityInputHandler, FocusHandle,
-    InteractiveElement, IntoElement, MouseButton, ParentElement, Pixels, Render, SharedString,
-    Styled, UTF16Selection, Window, canvas, div, px, size,
+    App, Bounds, Context, CursorStyle, ElementInputHandler, Entity, EntityInputHandler,
+    FocusHandle, InteractiveElement, IntoElement, MouseButton, ParentElement, Pixels, Render,
+    SharedString, Styled, UTF16Selection, Window, canvas, div, px, size,
 };
 
 use crate::theme::Palette;
@@ -195,6 +195,7 @@ impl Render for TextField {
             .relative()
             .flex_1()
             .overflow_hidden()
+            .cursor(CursorStyle::PointingHand)
             .rounded(px(4.0));
 
         if self.bordered {
