@@ -2,10 +2,13 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use gpui::{
-    Anchor, AnyView, App, AppContext, Bounds, BoxShadow, Context, InteractiveElement, IntoElement,
-    MouseButton, ParentElement, Pixels, Render, StatefulInteractiveElement, Styled, WeakEntity,
-    Window, anchored, canvas, deferred, div, hsla, point, px, rgba,
+    Anchor, Animation, AnimationExt, AnyView, App, AppContext, Bounds, BoxShadow, Context,
+    CursorStyle, InteractiveElement, IntoElement, MouseButton, ParentElement, Pixels, Render,
+    SharedString, StatefulInteractiveElement, Styled, WeakEntity, Window, anchored, canvas,
+    deferred, div, ease_out_quint, hsla, point, px, rgba,
 };
+
+use std::time::Duration;
 
 use crate::theme::Palette;
 
@@ -17,6 +20,11 @@ type SelectHandler = Rc<dyn Fn(&mut Root, &'static str, &mut Window, &mut Contex
 
 const SLIDER_WIDTH: f32 = 140.0;
 const SLIDER_THUMB: f32 = 12.0;
+const ANIMATION_MS: u64 = 160;
+
+fn animation() -> Animation {
+    Animation::new(Duration::from_millis(ANIMATION_MS)).with_easing(ease_out_quint())
+}
 
 pub fn section_shell(title: &'static str, palette: Palette) -> gpui::Stateful<gpui::Div> {
     div()
@@ -71,7 +79,28 @@ pub fn option_row(
         .child(control)
 }
 
-pub fn toggle_switch(on: bool, palette: Palette) -> impl IntoElement {
+pub fn toggle_switch(on: bool, palette: Palette, animate: bool) -> impl IntoElement {
+    let left = if on { 13.0 } else { 1.5 };
+    let knob = div()
+        .absolute()
+        .top(px(1.5))
+        .w(px(11.0))
+        .h(px(11.0))
+        .rounded(px(5.5))
+        .bg(if on { palette.panel } else { palette.muted });
+    let knob: gpui::AnyElement = if animate {
+        knob.with_animation(
+            ("toggle-knob", if on { 1_u64 } else { 0_u64 }),
+            animation(),
+            move |el, delta| {
+                let from = if on { 1.5 } else { 13.0 };
+                el.left(px(from + (left - from) * delta))
+            },
+        )
+        .into_any_element()
+    } else {
+        knob.left(px(left)).into_any_element()
+    };
     div()
         .w(px(28.0))
         .h(px(16.0))
@@ -80,16 +109,7 @@ pub fn toggle_switch(on: bool, palette: Palette) -> impl IntoElement {
         .bg(if on { palette.accent } else { palette.surface })
         .border_1()
         .border_color(if on { palette.accent } else { palette.border })
-        .child(
-            div()
-                .absolute()
-                .top(px(1.5))
-                .left(if on { px(13.0) } else { px(1.5) })
-                .w(px(11.0))
-                .h(px(11.0))
-                .rounded(px(5.5))
-                .bg(if on { palette.panel } else { palette.muted }),
-        )
+        .child(knob)
 }
 
 pub fn switch_row(
@@ -98,14 +118,22 @@ pub fn switch_row(
     on: bool,
     palette: Palette,
     root: WeakEntity<Root>,
+    animate: bool,
     on_toggle: impl Fn(&mut Root, &mut gpui::Context<Root>) + 'static,
 ) -> gpui::Stateful<gpui::Div> {
-    option_row(label, description, palette, toggle_switch(on, palette))
-        .occlude()
-        .hover(move |style| style.bg(palette.hover_overlay))
-        .on_click(move |_, _, app| {
-            let _ = root.update(app, |root, cx| on_toggle(root, cx));
-        })
+    option_row(
+        label,
+        description,
+        palette,
+        toggle_switch(on, palette, animate),
+    )
+    .cursor(CursorStyle::PointingHand)
+    .occlude()
+    .hover(move |style| style.bg(palette.hover_overlay))
+    .tooltip(move |_, cx| tooltip_view(label, palette, cx))
+    .on_click(move |_, _, app| {
+        let _ = root.update(app, |root, cx| on_toggle(root, cx));
+    })
 }
 
 pub fn select_button(
@@ -133,6 +161,8 @@ pub fn select_button(
             rgba(0x00000000)
         })
         .hover(move |style| style.bg(palette.hover_overlay))
+        .cursor(CursorStyle::PointingHand)
+        .tooltip(move |_, cx| tooltip_view(format!("Choose {value}"), palette, cx))
         .on_mouse_down(MouseButton::Left, move |_, _, cx| {
             cx.stop_propagation();
             let _ = root.update(cx, |root, cx| {
@@ -160,6 +190,7 @@ pub fn select_button(
         )
 }
 
+#[allow(clippy::too_many_arguments)]
 /// A VSCode-style select: a compact trigger plus a deferred floating menu.
 /// `deferred` keeps the menu above the settings scroller so it is never clipped.
 pub fn select_menu(
@@ -169,6 +200,7 @@ pub fn select_menu(
     selected: &str,
     open: bool,
     palette: Palette,
+    animate: bool,
     on_select: impl Fn(&mut Root, &'static str, &mut Window, &mut Context<Root>) + 'static,
 ) -> impl IntoElement {
     let selected_label = options
@@ -225,6 +257,7 @@ pub fn select_menu(
                     palette.text
                 })
                 .hover(move |style| style.bg(palette.hover_overlay))
+                .cursor(CursorStyle::PointingHand)
                 .on_mouse_down(MouseButton::Left, move |_, window, cx| {
                     cx.stop_propagation();
                     let _ = item_root.update(cx, |root, cx| {
@@ -245,6 +278,14 @@ pub fn select_menu(
                 )
                 .child(*label)
         }));
+    let menu: gpui::AnyElement = if animate {
+        menu.with_animation(format!("menu-anim-{id}"), animation(), |el, delta| {
+            el.opacity(delta).mt(px((1.0 - delta) * 4.0))
+        })
+        .into_any_element()
+    } else {
+        menu.into_any_element()
+    };
     container = container.child(
         deferred(
             anchored()
@@ -259,7 +300,7 @@ pub fn select_menu(
 }
 
 struct TooltipView {
-    label: &'static str,
+    label: SharedString,
     palette: Palette,
 }
 
@@ -281,12 +322,16 @@ impl Render for TooltipView {
                 spread_radius: px(0.0),
             }])
             .whitespace_nowrap()
-            .child(self.label)
+            .child(self.label.clone())
     }
 }
 
-pub fn tooltip_view(label: &'static str, palette: Palette, cx: &mut App) -> AnyView {
-    cx.new(|_| TooltipView { label, palette }).into()
+pub fn tooltip_view(label: impl Into<SharedString>, palette: Palette, cx: &mut App) -> AnyView {
+    cx.new(|_| TooltipView {
+        label: label.into(),
+        palette,
+    })
+    .into()
 }
 
 pub fn slider(
@@ -306,6 +351,7 @@ pub fn slider(
         .h(px(18.0))
         .flex()
         .items_center()
+        .cursor(CursorStyle::PointingHand)
         .occlude()
         .child(
             div()

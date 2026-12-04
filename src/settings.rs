@@ -27,6 +27,7 @@ pub struct Settings {
     pub font_family: String,
     pub font_size: f32,
     pub progress_bar: bool,
+    pub animations: bool,
     pub thumbnail_width: f32,
     pub restore_last_document: bool,
     pub last_document: Option<String>,
@@ -41,6 +42,7 @@ impl Default for Settings {
             font_family: FONT_SYSTEM.to_string(),
             font_size: 16.0,
             progress_bar: true,
+            animations: true,
             thumbnail_width: 200.0,
             restore_last_document: false,
             last_document: None,
@@ -98,5 +100,25 @@ impl Settings {
             FONT_JETBRAINS_MONO => Some("JetBrains Mono"),
             _ => None,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn animations_default_on_and_survive_round_trip() {
+        let default = Settings::default();
+        assert!(default.animations);
+        let restored: Settings = serde_json::from_str(&default.serialize()).unwrap();
+        assert!(restored.animations);
+    }
+
+    #[test]
+    fn legacy_settings_without_animations_use_default() {
+        let settings: Settings = serde_json::from_str(r#"{"theme":"dark"}"#).unwrap();
+        assert!(settings.animations);
+        assert_eq!(settings.vibrancy, "opaque");
     }
 }

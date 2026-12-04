@@ -7,9 +7,9 @@ use std::{
 };
 
 use gpui::{
-    App, AppContext, Context, ExternalPaths, FocusHandle, Focusable, FontFeatures,
-    InteractiveElement, IntoElement, MouseButton, MouseMoveEvent, MouseUpEvent, ParentElement,
-    Render, ScrollHandle, SharedString, StatefulInteractiveElement, Styled,
+    AnimationExt, App, AppContext, Context, CursorStyle, ExternalPaths, FocusHandle, Focusable,
+    FontFeatures, InteractiveElement, IntoElement, MouseButton, MouseMoveEvent, MouseUpEvent,
+    ParentElement, Render, ScrollHandle, SharedString, StatefulInteractiveElement, Styled,
     UniformListScrollHandle, Window, WindowControlArea, div, px, svg, uniform_list,
 };
 use swiftleaf::pdf::{PdfDocument, SearchHit};
@@ -445,16 +445,35 @@ impl Render for Root {
                 sidebar_width: self.settings.thumbnail_width(),
             };
             let show_sidebar = self.show_sidebar;
+            let sidebar_el: Option<gpui::AnyElement> = if show_sidebar {
+                let sidebar_width = sidebar.sidebar_width;
+                let content = render_sidebar(&sidebar, self.sidebar_tab);
+                Some(if self.settings.animations {
+                    div()
+                        .h_full()
+                        .overflow_hidden()
+                        .child(content)
+                        .with_animation(
+                            "sidebar-slide",
+                            gpui::Animation::new(Duration::from_millis(180))
+                                .with_easing(gpui::ease_out_quint()),
+                            move |el, delta| {
+                                el.w(px(sidebar_width * delta)).opacity(0.4 + 0.6 * delta)
+                            },
+                        )
+                        .into_any_element()
+                } else {
+                    content.into_any_element()
+                })
+            } else {
+                None
+            };
             root_element = root_element.child(
                 div()
                     .flex_1()
                     .flex()
                     .min_h(px(0.0))
-                    .children(if show_sidebar {
-                        vec![render_sidebar(&sidebar, self.sidebar_tab).into_any_element()]
-                    } else {
-                        Vec::new()
-                    })
+                    .children(sidebar_el.into_iter().collect::<Vec<_>>())
                     .child(page_area),
             );
         } else {
@@ -483,7 +502,7 @@ impl Render for Root {
                 Vec::new()
             })
             .children(if self.show_settings {
-                vec![self.settings_overlay(cx, palette).into_any_element()]
+                vec![self.settings_overlay(cx).into_any_element()]
             } else {
                 Vec::new()
             })
@@ -567,77 +586,13 @@ impl Root {
             ));
 
         let center: gpui::AnyElement = if has_doc {
-            let indicator: gpui::AnyElement = if self.page_editing {
-                div()
-                    .w(px(44.0))
-                    .h(px(26.0))
-                    .overflow_hidden()
-                    .key_context("PageField")
-                    .on_action(cx.listener(Self::confirm_page))
-                    .on_action(cx.listener(Self::cancel_page_edit))
-                    .child(self.page_field.clone())
-                    .into_any_element()
-            } else {
-                let click_root = weak.clone();
-                div()
-                    .id("page-indicator")
-                    .h(px(24.0))
-                    .px(px(6.0))
-                    .flex()
-                    .items_center()
-                    .rounded(px(4.0))
-                    .occlude()
-                    .text_xs()
-                    .text_color(palette.text)
-                    .font_features(tabular())
-                    .hover(move |style| style.bg(palette.hover_overlay))
-                    .tooltip(move |_, cx| tooltip_view("Go to Page", palette, cx))
-                    .on_click(move |_, window, app| {
-                        let _ = click_root.update(app, |root, cx| root.enter_page_edit(window, cx));
-                    })
-                    .child(format!("{} of {}", self.current_page + 1, page_count))
-                    .into_any_element()
-            };
             div()
-                .flex()
-                .flex_col()
-                .items_center()
-                .gap(px(1.0))
                 .max_w_full()
-                .child(
-                    div()
-                        .max_w_full()
-                        .truncate()
-                        .text_sm()
-                        .font_weight(gpui::FontWeight::MEDIUM)
-                        .text_color(palette.text)
-                        .child(file_name),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(1.0))
-                        .child(nav_button(
-                            weak.clone(),
-                            "prev-page",
-                            "icons/chevron-left.svg",
-                            false,
-                            palette,
-                            "Previous Page",
-                            |root, window, cx| root.previous_page(&PreviousPage, window, cx),
-                        ))
-                        .child(indicator)
-                        .child(nav_button(
-                            weak.clone(),
-                            "next-page",
-                            "icons/chevron-right.svg",
-                            false,
-                            palette,
-                            "Next Page",
-                            |root, window, cx| root.next_page(&NextPage, window, cx),
-                        )),
-                )
+                .truncate()
+                .text_sm()
+                .font_weight(gpui::FontWeight::MEDIUM)
+                .text_color(palette.text)
+                .child(file_name)
                 .into_any_element()
         } else {
             div()
@@ -703,12 +658,77 @@ impl Root {
         let vibrancy_selected = self.vibrancy.is_translucent();
         let search_selected = self.show_search;
 
+        let page_controls: gpui::AnyElement = if has_doc {
+            let indicator: gpui::AnyElement = if self.page_editing {
+                div()
+                    .w(px(52.0))
+                    .h(px(26.0))
+                    .overflow_hidden()
+                    .key_context("PageField")
+                    .on_action(cx.listener(Self::confirm_page))
+                    .on_action(cx.listener(Self::cancel_page_edit))
+                    .child(self.page_field.clone())
+                    .into_any_element()
+            } else {
+                let click_root = weak.clone();
+                div()
+                    .id("page-indicator")
+                    .w(px(52.0))
+                    .h(px(24.0))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(4.0))
+                    .occlude()
+                    .cursor(CursorStyle::PointingHand)
+                    .text_xs()
+                    .text_color(palette.text)
+                    .font_features(tabular())
+                    .hover(move |style| style.bg(palette.hover_overlay))
+                    .tooltip(move |_, cx| tooltip_view("Go to Page", palette, cx))
+                    .on_click(move |_, window, app| {
+                        let _ = click_root.update(app, |root, cx| root.enter_page_edit(window, cx));
+                    })
+                    .child(format!("{} of {}", self.current_page + 1, page_count))
+                    .into_any_element()
+            };
+            div()
+                .flex()
+                .items_center()
+                .gap(px(2.0))
+                .mr(px(4.0))
+                .child(nav_button(
+                    weak.clone(),
+                    "prev-page",
+                    "icons/chevron-left.svg",
+                    false,
+                    palette,
+                    "Previous Page",
+                    |root, window, cx| root.previous_page(&PreviousPage, window, cx),
+                ))
+                .child(indicator)
+                .child(nav_button(
+                    weak.clone(),
+                    "next-page",
+                    "icons/chevron-right.svg",
+                    false,
+                    palette,
+                    "Next Page",
+                    |root, window, cx| root.next_page(&NextPage, window, cx),
+                ))
+                .child(separator(palette))
+                .into_any_element()
+        } else {
+            div().into_any_element()
+        };
+
         let right = div()
             .flex()
             .flex_none()
             .items_center()
             .gap(px(2.0))
             .ml_auto()
+            .child(page_controls)
             .child(icon_button(
                 weak.clone(),
                 "zoom-out",
@@ -947,6 +967,7 @@ impl Root {
             .text_sm()
             .font_weight(gpui::FontWeight::MEDIUM)
             .text_color(palette.text)
+            .cursor(CursorStyle::PointingHand)
             .occlude()
             .hover(move |style| style.bg(palette.hover_overlay))
             .active(move |style| style.bg(palette.active_overlay))
@@ -1073,6 +1094,7 @@ impl Root {
                         .flex()
                         .items_center()
                         .gap(px(10.0))
+                        .cursor(CursorStyle::PointingHand)
                         .hover(move |style| style.bg(palette.hover_overlay))
                         .active(move |style| style.bg(palette.active_overlay))
                         .on_click(move |_, _, app| {
@@ -1189,6 +1211,7 @@ impl Root {
                     .text_sm()
                     .rounded(px(4.0))
                     .truncate()
+                    .cursor(CursorStyle::PointingHand)
                     .hover(move |style| style.bg(palette.hover_overlay))
                     .active(move |style| style.bg(palette.active_overlay))
                     .on_mouse_down(MouseButton::Left, move |_, _window, cx| {

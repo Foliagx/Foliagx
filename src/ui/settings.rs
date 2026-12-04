@@ -4,8 +4,9 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, Context, InteractiveElement, IntoElement, MouseButton, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, div, hsla, px, rgba,
+    Animation, AnimationExt, AnyElement, Context, CursorStyle, InteractiveElement, IntoElement,
+    MouseButton, ParentElement, SharedString, StatefulInteractiveElement, Styled, div,
+    ease_out_quint, hsla, px, rgba,
 };
 
 use crate::{
@@ -36,6 +37,7 @@ vibrancy_opacity: 0.1 - 1.0\n\
 font_family: system | plex-sans | plex-serif | jetbrains-mono\n\
 font_size: 12 - 18\n\
 progress_bar: true | false\n\
+animations: true | false\n\
 thumbnail_width: 160 - 320\n\
 restore_last_document: true | false\n\
 last_document: path";
@@ -370,12 +372,19 @@ impl Root {
         cx.notify();
     }
 
+    pub(crate) fn set_animations(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.settings.animations = on;
+        self.save_settings();
+        cx.notify();
+    }
+
     pub(crate) fn refresh_palette(&mut self, cx: &mut Context<Self>) {
         self.palette = Palette::for_theme(self.theme)
             .with_vibrancy(self.vibrancy, self.settings.vibrancy_opacity());
         let palette = self.palette;
         for field in [
             &self.search_field,
+            &self.recent_search,
             &self.password_field,
             &self.page_field,
             &self.settings_search,
@@ -404,11 +413,8 @@ impl Root {
 }
 
 impl Root {
-    pub(crate) fn settings_overlay(
-        &mut self,
-        cx: &mut Context<Self>,
-        palette: Palette,
-    ) -> impl IntoElement {
+    pub(crate) fn settings_overlay(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+        let palette = Palette::for_theme(self.theme);
         let backdrop_root = cx.weak_entity();
         let query = self.settings_search.read(cx).text().to_lowercase();
         let searching = !query.is_empty();
@@ -455,6 +461,7 @@ impl Root {
                     } else {
                         palette.muted
                     })
+                    .cursor(CursorStyle::PointingHand)
                     .bg(if selected {
                         palette.selection
                     } else {
@@ -495,6 +502,71 @@ impl Root {
             );
         }
 
+        let animate = self.settings.animations;
+        let panel = div()
+            .id("settings-panel")
+            .key_context("Settings")
+            .track_focus(&self.settings_focus)
+            .on_action(cx.listener(Self::close_settings))
+            .w(px(700.0))
+            .max_h(px(620.0))
+            .p(px(16.0))
+            .flex()
+            .flex_col()
+            .gap(px(12.0))
+            .bg(palette.panel)
+            .border_1()
+            .border_color(palette.border)
+            .rounded(px(4.0))
+            .shadow(vec![gpui::BoxShadow {
+                color: hsla(0.0, 0.0, 0.0, 0.3),
+                offset: gpui::point(px(0.0), px(8.0)),
+                blur_radius: px(24.0),
+                spread_radius: px(0.0),
+            }])
+            .on_mouse_down(gpui::MouseButton::Left, move |_, window, cx| {
+                cx.stop_propagation();
+                let _ = backdrop_root.update(cx, |root, cx| {
+                    root.open_menu = None;
+                    let focus = root.settings_focus.clone();
+                    window.focus(&focus, cx);
+                });
+            })
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(12.0))
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .text_color(palette.text)
+                            .child("Settings"),
+                    )
+                    .child(search_box),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_h(px(0.0))
+                    .gap(px(12.0))
+                    .child(nav)
+                    .child(content),
+            );
+        let panel: AnyElement = if animate {
+            panel
+                .with_animation(
+                    "settings-panel-appear",
+                    Animation::new(Duration::from_millis(160)).with_easing(ease_out_quint()),
+                    |el, delta| el.opacity(delta).mt(px((1.0 - delta) * 6.0)),
+                )
+                .into_any_element()
+        } else {
+            panel.into_any_element()
+        };
+
         div()
             .id("settings-backdrop")
             .absolute()
@@ -510,60 +582,7 @@ impl Root {
                     root.close_settings(&CloseSettings, window, cx);
                 }),
             )
-            .child(
-                div()
-                    .id("settings-panel")
-                    .key_context("Settings")
-                    .track_focus(&self.settings_focus)
-                    .on_action(cx.listener(Self::close_settings))
-                    .w(px(700.0))
-                    .max_h(px(620.0))
-                    .p(px(16.0))
-                    .flex()
-                    .flex_col()
-                    .gap(px(12.0))
-                    .bg(palette.panel)
-                    .border_1()
-                    .border_color(palette.border)
-                    .rounded(px(4.0))
-                    .shadow(vec![gpui::BoxShadow {
-                        color: hsla(0.0, 0.0, 0.0, 0.3),
-                        offset: gpui::point(px(0.0), px(8.0)),
-                        blur_radius: px(24.0),
-                        spread_radius: px(0.0),
-                    }])
-                    .on_mouse_down(gpui::MouseButton::Left, move |_, window, cx| {
-                        cx.stop_propagation();
-                        let _ = backdrop_root.update(cx, |root, cx| {
-                            root.open_menu = None;
-                            let focus = root.settings_focus.clone();
-                            window.focus(&focus, cx);
-                        });
-                    })
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(12.0))
-                            .child(
-                                div()
-                                    .text_sm()
-                                    .font_weight(gpui::FontWeight::MEDIUM)
-                                    .text_color(palette.text)
-                                    .child("Settings"),
-                            )
-                            .child(search_box),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_1()
-                            .min_h(px(0.0))
-                            .gap(px(12.0))
-                            .child(nav)
-                            .child(content),
-                    ),
-            )
+            .child(panel)
     }
 
     fn category_rows(
@@ -594,11 +613,31 @@ impl Root {
                         self.theme.id(),
                         self.open_menu == Some("theme"),
                         palette,
+                        self.settings.animations,
                         |root, id, _, cx| root.set_theme_id(id, cx),
                     );
                     rows.push(
                         option_row("Theme", "Color scheme for the interface.", palette, control)
                             .into_any_element(),
+                    );
+                }
+                if included(&[
+                    "Animations",
+                    "Animate panels, menus, switches, and the sidebar.",
+                ]) {
+                    let animate_root = cx.weak_entity();
+                    let on = self.settings.animations;
+                    rows.push(
+                        switch_row(
+                            "Animations",
+                            "Animate panels, menus, switches, and the sidebar.",
+                            on,
+                            palette,
+                            animate_root,
+                            on,
+                            |root, cx| root.set_animations(!root.settings.animations, cx),
+                        )
+                        .into_any_element(),
                     );
                 }
                 if included(&[
@@ -618,6 +657,7 @@ impl Root {
                         self.vibrancy.id(),
                         self.open_menu == Some("vibrancy"),
                         palette,
+                        self.settings.animations,
                         |root, id, window, cx| root.set_vibrancy_id(id, window, cx),
                     );
                     rows.push(
@@ -679,6 +719,7 @@ impl Root {
                         &self.settings.font_family,
                         self.open_menu == Some("font"),
                         palette,
+                        self.settings.animations,
                         |root, id, _, cx| root.set_font_family(id, cx),
                     );
                     rows.push(
@@ -752,6 +793,7 @@ impl Root {
                             on,
                             palette,
                             progress_root,
+                            self.settings.animations,
                             |root, cx| root.set_progress_bar(!root.settings.progress_bar, cx),
                         )
                         .into_any_element(),
@@ -796,6 +838,7 @@ impl Root {
                             on,
                             palette,
                             restore_root,
+                            self.settings.animations,
                             |root, cx| {
                                 root.set_restore_last_document(
                                     !root.settings.restore_last_document,
