@@ -33,3 +33,6 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphic
 [dev-dependencies]
 resvg = "0.45"
 
+[lints.rust]
+linker_messages = "allow"
+
