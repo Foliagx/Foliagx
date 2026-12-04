@@ -10,7 +10,7 @@ use gpui::{
     App, AppContext, Context, ExternalPaths, FocusHandle, Focusable, FontFeatures,
     InteractiveElement, IntoElement, MouseButton, MouseMoveEvent, MouseUpEvent, ParentElement,
     Render, ScrollHandle, SharedString, StatefulInteractiveElement, Styled,
-    UniformListScrollHandle, Window, WindowControlArea, div, px, uniform_list,
+    UniformListScrollHandle, Window, WindowControlArea, div, px, svg, uniform_list,
 };
 use swiftleaf::pdf::{PdfDocument, SearchHit};
 
@@ -83,6 +83,8 @@ pub struct Root {
     pub(crate) cache: Arc<Mutex<PageCache>>,
     pub(crate) recent: RecentFiles,
     pub(crate) search_field: gpui::Entity<TextField>,
+    pub(crate) recent_search: gpui::Entity<TextField>,
+    pub(crate) recent_query: String,
     pub(crate) password_field: gpui::Entity<TextField>,
     pub(crate) page_field: gpui::Entity<TextField>,
     pub(crate) search_query: String,
@@ -110,12 +112,20 @@ impl Root {
             });
         let weak = cx.weak_entity();
         let search = weak.clone();
+        let recent = weak.clone();
         let password = weak.clone();
         let page = weak.clone();
         let search_field = cx.new(|cx| {
             TextField::new(cx, palette, move |text, app| {
                 let _ = search.update(app, |root, cx| root.on_search_changed(text, cx));
             })
+        });
+        let recent_search = cx.new(|cx| {
+            TextField::new(cx, palette, move |text, app| {
+                let _ = recent.update(app, |root, cx| root.on_recent_search_changed(text, cx));
+            })
+            .placeholder("Search recent files")
+            .borderless()
         });
         let password_field = cx.new(|cx| {
             TextField::new(cx, palette, move |_, app| {
@@ -174,6 +184,8 @@ impl Root {
             cache: Arc::new(Mutex::new(PageCache::new())),
             recent: RecentFiles::load(),
             search_field,
+            recent_search,
+            recent_query: String::new(),
             password_field,
             page_field,
             search_query: String::new(),
@@ -193,6 +205,11 @@ impl Root {
 
     pub(crate) fn input_focused(&self, window: &Window, cx: &App) -> bool {
         self.search_field.read(cx).focus_handle().is_focused(window)
+            || self
+                .recent_search
+                .read(cx)
+                .focus_handle()
+                .is_focused(window)
             || self
                 .password_field
                 .read(cx)
@@ -441,32 +458,7 @@ impl Render for Root {
                     .child(page_area),
             );
         } else {
-            let open_root = weak.clone();
-            root_element = root_element.child(
-                div()
-                    .flex_1()
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .justify_center()
-                    .gap(px(20.0))
-                    .child(
-                        gpui::svg()
-                            .path("icons/document.svg")
-                            .w(px(56.0))
-                            .h(px(56.0))
-                            .text_color(palette.muted),
-                    )
-                    .child(text_button(
-                        open_root,
-                        "open-empty",
-                        "Open…",
-                        false,
-                        palette,
-                        "Open PDF",
-                        |root, window, cx| root.open(&Open, window, cx),
-                    )),
-            );
+            root_element = root_element.child(self.empty_state(cx, palette));
         }
 
         let recent_visible = self.show_recent;
@@ -649,10 +641,23 @@ impl Root {
                 .into_any_element()
         } else {
             div()
-                .text_sm()
-                .font_weight(gpui::FontWeight::MEDIUM)
-                .text_color(palette.muted)
-                .child("Swiftleaf")
+                .flex()
+                .items_center()
+                .gap(px(6.0))
+                .child(
+                    svg()
+                        .path("icons/leaf.svg")
+                        .w(px(15.0))
+                        .h(px(15.0))
+                        .text_color(palette.muted),
+                )
+                .child(
+                    div()
+                        .text_sm()
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .text_color(palette.muted)
+                        .child("Swiftleaf"),
+                )
                 .into_any_element()
         };
 
@@ -913,6 +918,242 @@ impl Root {
                 "Next Match",
                 |root, window, cx| root.next_hit(&NextHit, window, cx),
             ))
+    }
+
+    fn empty_state(&self, cx: &mut Context<Self>, palette: Palette) -> impl IntoElement {
+        let weak = cx.weak_entity();
+        let all_recent = self.recent.paths();
+        let has_recent = !all_recent.is_empty();
+        let query = self.recent_query.trim().to_lowercase();
+        let paths: Vec<PathBuf> = all_recent
+            .iter()
+            .filter(|path| {
+                query.is_empty() || path.to_string_lossy().to_lowercase().contains(&query)
+            })
+            .cloned()
+            .collect();
+
+        let open_root = weak.clone();
+        let open = div()
+            .id("empty-open")
+            .h(px(34.0))
+            .px(px(14.0))
+            .flex()
+            .items_center()
+            .gap(px(8.0))
+            .rounded(px(4.0))
+            .border_1()
+            .border_color(palette.border)
+            .text_sm()
+            .font_weight(gpui::FontWeight::MEDIUM)
+            .text_color(palette.text)
+            .occlude()
+            .hover(move |style| style.bg(palette.hover_overlay))
+            .active(move |style| style.bg(palette.active_overlay))
+            .tooltip(move |_, cx| tooltip_view("Open PDF", palette, cx))
+            .on_click(move |_, window, app| {
+                let _ = open_root.update(app, |root, cx| root.open(&Open, window, cx));
+            })
+            .child(
+                svg()
+                    .path("icons/open.svg")
+                    .w(px(15.0))
+                    .h(px(15.0))
+                    .text_color(palette.muted),
+            )
+            .child("Open PDF");
+
+        let mut content = div()
+            .w(px(620.0))
+            .max_w_full()
+            .flex()
+            .flex_col()
+            .gap(px(24.0))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap(px(16.0))
+                    .child(
+                        div()
+                            .w(px(64.0))
+                            .h(px(64.0))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded(px(4.0))
+                            .border_1()
+                            .border_color(palette.border)
+                            .bg(palette.panel)
+                            .child(
+                                svg()
+                                    .path("icons/leaf.svg")
+                                    .w(px(30.0))
+                                    .h(px(30.0))
+                                    .text_color(palette.text),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .text_2xl()
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(palette.text)
+                            .child("Swiftleaf"),
+                    )
+                    .child(open),
+            );
+
+        if has_recent {
+            content = content.child(
+                div()
+                    .w_full()
+                    .h(px(38.0))
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .px(px(10.0))
+                    .rounded(px(4.0))
+                    .border_1()
+                    .border_color(palette.border)
+                    .bg(palette.panel)
+                    .child(
+                        svg()
+                            .path("icons/search.svg")
+                            .w(px(15.0))
+                            .h(px(15.0))
+                            .text_color(palette.muted),
+                    )
+                    .child(self.recent_search.clone()),
+            );
+
+            let list: gpui::AnyElement = if paths.is_empty() {
+                div()
+                    .w_full()
+                    .h(px(96.0))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_sm()
+                    .text_color(palette.muted)
+                    .child("No matching files")
+                    .into_any_element()
+            } else {
+                let mut list = div()
+                    .id("empty-recent")
+                    .w_full()
+                    .max_h(px(320.0))
+                    .flex()
+                    .flex_col()
+                    .overflow_scroll()
+                    .rounded(px(4.0))
+                    .border_1()
+                    .border_color(palette.border)
+                    .bg(palette.panel);
+
+                let count = paths.len();
+                for (index, path) in paths.iter().enumerate() {
+                    let name = path
+                        .file_name()
+                        .map(|name| name.to_string_lossy().into_owned())
+                        .unwrap_or_else(|| path.to_string_lossy().into_owned());
+                    let folder = path
+                        .parent()
+                        .filter(|parent| !parent.as_os_str().is_empty())
+                        .map(|parent| parent.to_string_lossy().into_owned())
+                        .unwrap_or_default();
+                    let row_root = weak.clone();
+                    let row_path = path.clone();
+                    let mut row = div()
+                        .id(format!("empty-recent-{index}"))
+                        .w_full()
+                        .h(px(52.0))
+                        .flex_none()
+                        .px(px(12.0))
+                        .flex()
+                        .items_center()
+                        .gap(px(10.0))
+                        .hover(move |style| style.bg(palette.hover_overlay))
+                        .active(move |style| style.bg(palette.active_overlay))
+                        .on_click(move |_, _, app| {
+                            let _ = row_root.update(app, |root, cx| {
+                                root.open_path(row_path.clone(), cx);
+                            });
+                        })
+                        .child(
+                            svg()
+                                .path("icons/document.svg")
+                                .w(px(16.0))
+                                .h(px(16.0))
+                                .text_color(palette.muted),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .flex_col()
+                                .gap(px(2.0))
+                                .child(
+                                    div()
+                                        .truncate()
+                                        .text_sm()
+                                        .text_color(palette.text)
+                                        .child(name),
+                                )
+                                .child(
+                                    div()
+                                        .truncate()
+                                        .text_xs()
+                                        .text_color(palette.muted)
+                                        .child(folder),
+                                ),
+                        )
+                        .child(
+                            svg()
+                                .path("icons/chevron-right.svg")
+                                .w(px(14.0))
+                                .h(px(14.0))
+                                .text_color(palette.muted),
+                        );
+                    if index + 1 < count {
+                        row = row.border_b_1().border_color(palette.border);
+                    }
+                    list = list.child(row);
+                }
+                list.into_any_element()
+            };
+
+            content = content.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.0))
+                    .child(
+                        div()
+                            .px(px(2.0))
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .text_xs()
+                            .text_color(palette.muted)
+                            .child("Recent")
+                            .child(format!("{}", paths.len())),
+                    )
+                    .child(list),
+            );
+        }
+
+        div()
+            .id("empty-state")
+            .flex_1()
+            .min_h(px(0.0))
+            .flex()
+            .items_center()
+            .justify_center()
+            .overflow_scroll()
+            .py(px(32.0))
+            .child(content)
     }
 
     fn recent_menu(

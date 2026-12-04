@@ -15,6 +15,8 @@ pub struct TextField {
     focus: FocusHandle,
     selection: Range<usize>,
     palette: Palette,
+    placeholder: SharedString,
+    bordered: bool,
     on_change: OnChange,
 }
 
@@ -29,8 +31,20 @@ impl TextField {
             focus: cx.focus_handle(),
             selection: 0..0,
             palette,
+            placeholder: SharedString::default(),
+            bordered: true,
             on_change: Box::new(on_change),
         }
+    }
+
+    pub fn placeholder(mut self, placeholder: impl Into<SharedString>) -> Self {
+        self.placeholder = placeholder.into();
+        self
+    }
+
+    pub fn borderless(mut self) -> Self {
+        self.bordered = false;
+        self
     }
 
     pub fn set_palette(&mut self, palette: Palette, cx: &mut Context<Self>) {
@@ -158,14 +172,20 @@ impl Render for TextField {
         let entity: Entity<Self> = cx.entity();
         let focus = self.focus.clone();
         let click_entity = entity.clone();
-        let display = if self.text.is_empty() {
-            SharedString::from("")
+        let empty = self.text.is_empty();
+        let display = if empty {
+            self.placeholder.clone()
         } else {
             SharedString::from(self.text.clone())
         };
+        let text_color = if empty {
+            self.palette.muted
+        } else {
+            self.palette.text
+        };
         let focused = self.focus.is_focused(window);
 
-        div()
+        let mut field = div()
             .id("swiftleaf-text-field")
             .track_focus(&self.focus)
             .on_mouse_down(MouseButton::Left, move |_, window, cx| {
@@ -174,28 +194,38 @@ impl Render for TextField {
             })
             .relative()
             .flex_1()
-            .h(px(26.0))
             .overflow_hidden()
-            .bg(if focused {
-                self.palette.surface
-            } else {
-                self.palette.background
-            })
-            .border_1()
-            .border_color(if focused {
-                self.palette.accent
-            } else {
-                self.palette.border
-            })
-            .rounded(px(4.0))
-            .px(px(6.0))
+            .rounded(px(4.0));
+
+        if self.bordered {
+            field = field
+                .h(px(26.0))
+                .bg(if focused {
+                    self.palette.surface
+                } else {
+                    self.palette.background
+                })
+                .border_1()
+                .border_color(if focused {
+                    self.palette.accent
+                } else {
+                    self.palette.border
+                })
+                .px(px(6.0));
+        } else {
+            field = field.h_full();
+        }
+
+        field
             .child(
                 div()
                     .absolute()
-                    .top(px(4.0))
-                    .left(px(6.0))
+                    .inset_0()
+                    .px(px(if self.bordered { 6.0 } else { 0.0 }))
+                    .flex()
+                    .items_center()
                     .text_sm()
-                    .text_color(self.palette.text)
+                    .text_color(text_color)
                     .child(display),
             )
             .child(

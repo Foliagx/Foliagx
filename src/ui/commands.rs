@@ -103,6 +103,8 @@ impl Root {
                 self.show_password = false;
                 self.show_search = false;
                 self.page_editing = false;
+                self.recent_query.clear();
+                self.recent_search.update(cx, |field, cx| field.clear(cx));
                 self.current_page = 0;
                 self.hits.clear();
                 self.active_hit = None;
@@ -149,6 +151,11 @@ impl Root {
             .map(|doc| doc.search(query))
             .unwrap_or_default();
         self.active_hit = if self.hits.is_empty() { None } else { Some(0) };
+        cx.notify();
+    }
+
+    pub(crate) fn on_recent_search_changed(&mut self, query: &str, cx: &mut Context<Self>) {
+        self.recent_query = query.to_string();
         cx.notify();
     }
 
