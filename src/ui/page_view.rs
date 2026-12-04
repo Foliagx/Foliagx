@@ -107,7 +107,7 @@ pub fn render_page_item(
                 .size_full()
                 .text_sm()
                 .text_color(data.palette.muted)
-                .child(format!("Page {}...", index + 1)),
+                .child(format!("Page {}", index + 1)),
         );
     }
 

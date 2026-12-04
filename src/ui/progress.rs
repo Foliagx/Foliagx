@@ -1,8 +1,9 @@
 use std::{cell::RefCell, rc::Rc};
 
 use gpui::{
-    AnyElement, Bounds, Context, InteractiveElement, IntoElement, MouseDownEvent, MouseMoveEvent,
-    ParentElement, Pixels, StatefulInteractiveElement, Styled, canvas, div, point, px,
+    AnyElement, Bounds, Context, CursorStyle, InteractiveElement, IntoElement, MouseDownEvent,
+    MouseMoveEvent, ParentElement, Pixels, StatefulInteractiveElement, Styled, canvas, div, point,
+    px,
 };
 
 use crate::theme::Palette;
@@ -194,6 +195,7 @@ impl Root {
             .right_0()
             .h_full()
             .w(px(ZONE_WIDTH))
+            .cursor(CursorStyle::PointingHand)
             .block_mouse_except_scroll()
             .on_mouse_down(
                 gpui::MouseButton::Left,

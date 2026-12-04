@@ -156,10 +156,9 @@ pub fn prefetch_pages(current: usize, count: usize, radius: usize) -> Vec<usize>
 }
 
 pub fn to_render_image(page: &RenderedPage, rotation: usize, theme: Theme) -> Arc<RenderImage> {
-    let (width, height, pixels) = transform_pixels(page, rotation, theme);
-    let mut bgra = Vec::with_capacity(pixels.len());
-    for pixel in pixels.chunks_exact(4) {
-        bgra.extend_from_slice(&[pixel[2], pixel[1], pixel[0], pixel[3]]);
+    let (width, height, mut bgra) = transform_pixels(page, rotation, theme);
+    for pixel in bgra.chunks_exact_mut(4) {
+        pixel.swap(0, 2);
     }
     let buffer = ImageBuffer::<image::Rgba<u8>, Vec<u8>>::from_raw(width, height, bgra)
         .expect("transformed pixel buffer has a valid size");
@@ -178,6 +177,7 @@ pub fn to_rgba_image(
 fn transform_pixels(page: &RenderedPage, rotation: usize, theme: Theme) -> (u32, u32, Vec<u8>) {
     let src_w = page.width as usize;
     let src_h = page.height as usize;
+    let rotation = rotation % 4;
     let rotated = rotation % 2 == 1;
     let (dst_w, dst_h) = if rotated {
         (src_h, src_w)
@@ -187,50 +187,92 @@ fn transform_pixels(page: &RenderedPage, rotation: usize, theme: Theme) -> (u32,
     let mut out = vec![0u8; dst_w * dst_h * 4];
     let src = &page.pixels;
 
-    for y in 0..dst_h {
-        for x in 0..dst_w {
-            let (sx, sy) = match rotation % 4 {
-                1 => (y, src_h - 1 - x),
-                2 => (src_w - 1 - x, src_h - 1 - y),
-                3 => (src_w - 1 - y, x),
-                _ => (x, y),
-            };
-            let si = (sy * src_w + sx) * 4;
-            if si + 3 >= src.len() {
-                continue;
-            }
-            let alpha = src[si + 3];
-            let mut straight = [0u8; 3];
-            for channel in 0..3 {
-                straight[channel] = if alpha == 0 {
-                    0
-                } else {
-                    ((src[si + channel] as u32 * 255) / alpha as u32).min(255) as u8
-                };
-            }
-            let mut rgb = straight;
-            match theme {
-                Theme::Dark => {
-                    for channel in &mut rgb {
-                        *channel = 255 - *channel;
-                    }
+    let row_stride = src_w * 4;
+    match rotation {
+        0 => {
+            for y in 0..dst_h {
+                let src_row = y * row_stride;
+                let dst_row = y * dst_w * 4;
+                for x in 0..dst_w {
+                    copy_pixel(src, src_row + x * 4, &mut out, dst_row + x * 4);
                 }
-                Theme::Contrast => {
-                    for channel in &mut rgb {
-                        *channel =
-                            ((*channel as f32 - 128.0) * 1.45 + 128.0).clamp(0.0, 255.0) as u8;
-                    }
-                }
-                Theme::Light => {}
             }
-            let di = (y * dst_w + x) * 4;
-            out[di] = rgb[0];
-            out[di + 1] = rgb[1];
-            out[di + 2] = rgb[2];
-            out[di + 3] = alpha;
+        }
+        2 => {
+            for y in 0..dst_h {
+                let src_row = (src_h - 1 - y) * row_stride;
+                let dst_row = y * dst_w * 4;
+                for x in 0..dst_w {
+                    copy_pixel(
+                        src,
+                        src_row + (src_w - 1 - x) * 4,
+                        &mut out,
+                        dst_row + x * 4,
+                    );
+                }
+            }
+        }
+        1 => {
+            for y in 0..dst_h {
+                let dst_row = y * dst_w * 4;
+                for x in 0..dst_w {
+                    let si = ((src_h - 1 - x) * src_w + y) * 4;
+                    copy_pixel(src, si, &mut out, dst_row + x * 4);
+                }
+            }
+        }
+        _ => {
+            for y in 0..dst_h {
+                let dst_row = y * dst_w * 4;
+                for x in 0..dst_w {
+                    let si = (x * src_w + (src_w - 1 - y)) * 4;
+                    copy_pixel(src, si, &mut out, dst_row + x * 4);
+                }
+            }
         }
     }
+
+    match theme {
+        Theme::Light => {}
+        Theme::Dark => {
+            for pixel in out.chunks_exact_mut(4) {
+                pixel[0] = 255 - pixel[0];
+                pixel[1] = 255 - pixel[1];
+                pixel[2] = 255 - pixel[2];
+            }
+        }
+        Theme::Contrast => {
+            for pixel in out.chunks_exact_mut(4) {
+                for channel in &mut pixel[..3] {
+                    *channel = ((*channel as f32 - 128.0) * 1.45 + 128.0).clamp(0.0, 255.0) as u8;
+                }
+            }
+        }
+    }
+
     (dst_w as u32, dst_h as u32, out)
+}
+
+#[inline]
+fn copy_pixel(src: &[u8], si: usize, out: &mut [u8], di: usize) {
+    if si + 3 >= src.len() {
+        return;
+    }
+    let alpha = src[si + 3];
+    if alpha == 255 {
+        out[di..di + 4].copy_from_slice(&src[si..si + 4]);
+    } else if alpha == 0 {
+        out[di] = 0;
+        out[di + 1] = 0;
+        out[di + 2] = 0;
+        out[di + 3] = 0;
+    } else {
+        let alpha = alpha as u32;
+        for channel in 0..3 {
+            out[di + channel] = ((src[si + channel] as u32 * 255) / alpha).min(255) as u8;
+        }
+        out[di + 3] = alpha as u8;
+    }
 }
 
 #[cfg(test)]
@@ -290,6 +332,27 @@ mod tests {
         assert_eq!(prefetch_pages(2, 5, 2), vec![0, 1, 2, 3, 4]);
         assert_eq!(prefetch_pages(7, 5, 2), vec![2, 3, 4]);
         assert!(prefetch_pages(0, 0, 2).is_empty());
+    }
+
+    #[test]
+    fn rotation_and_theme_transform_pixels() {
+        let mut source = page(2, 1);
+        source.pixels[..4].copy_from_slice(&[10, 20, 30, 255]);
+        source.pixels[4..8].copy_from_slice(&[40, 50, 60, 255]);
+
+        let rotated = to_rgba_image(&source, 1);
+        assert_eq!(rotated.dimensions(), (1, 2));
+        assert_eq!(rotated.get_pixel(0, 0).0, [10, 20, 30, 255]);
+        assert_eq!(rotated.get_pixel(0, 1).0, [40, 50, 60, 255]);
+
+        let inverted = to_rgba_image(&source, 0);
+        let dark = transform_pixels(&source, 0, Theme::Dark);
+        assert_eq!(&dark.2[..4], &[245, 235, 225, 255]);
+        assert_eq!(inverted.get_pixel(1, 0).0, [40, 50, 60, 255]);
+
+        let wrapped = transform_pixels(&source, 4, Theme::Light);
+        assert_eq!(wrapped.0, 2);
+        assert_eq!(wrapped.2[..4], source.pixels[..4]);
     }
 
     #[test]
