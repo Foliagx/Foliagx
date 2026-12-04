@@ -187,7 +187,7 @@ impl Root {
         .absolute()
         .size_full();
 
-        let mut zone = div()
+        let zone = div()
             .id("progress-zone")
             .absolute()
             .top_0()
@@ -227,31 +227,6 @@ impl Root {
                     .bg(palette.accent),
             );
 
-        if let Some(ratio) = self.scrollbar_hover {
-            let count = self.page_count();
-            let page = if self.mode == ViewMode::Continuous {
-                self.page_for_ratio(ratio)
-            } else {
-                self.current_page
-            };
-            let bubble_top = (ratio * track_h - 11.0).clamp(0.0, (track_h - 22.0).max(0.0));
-            zone = zone.child(
-                div()
-                    .absolute()
-                    .right(px(ZONE_WIDTH + 6.0))
-                    .top(px(bubble_top))
-                    .px(px(8.0))
-                    .py(px(3.0))
-                    .text_xs()
-                    .text_color(palette.text)
-                    .font_features(super::root::tabular())
-                    .bg(palette.panel)
-                    .border_1()
-                    .border_color(palette.border)
-                    .rounded(px(4.0))
-                    .child(format!("{} / {}", page + 1, count)),
-            );
-        }
         Some(zone.into_any_element())
     }
 }

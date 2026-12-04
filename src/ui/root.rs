@@ -537,6 +537,7 @@ impl Root {
 
         let left = div()
             .flex()
+            .flex_none()
             .items_center()
             .gap(px(2.0))
             .child(icon_button(
@@ -576,8 +577,9 @@ impl Root {
         let center: gpui::AnyElement = if has_doc {
             let indicator: gpui::AnyElement = if self.page_editing {
                 div()
-                    .w(px(48.0))
+                    .w(px(44.0))
                     .h(px(26.0))
+                    .overflow_hidden()
                     .key_context("PageField")
                     .on_action(cx.listener(Self::confirm_page))
                     .on_action(cx.listener(Self::cancel_page_edit))
@@ -609,8 +611,11 @@ impl Root {
                 .flex_col()
                 .items_center()
                 .gap(px(1.0))
+                .max_w_full()
                 .child(
                     div()
+                        .max_w_full()
+                        .truncate()
                         .text_sm()
                         .font_weight(gpui::FontWeight::MEDIUM)
                         .text_color(palette.text)
@@ -695,6 +700,7 @@ impl Root {
 
         let right = div()
             .flex()
+            .flex_none()
             .items_center()
             .gap(px(2.0))
             .ml_auto()
@@ -851,16 +857,17 @@ impl Root {
                 }
             })
             .child(left)
-            .child(right)
             .child(
                 div()
-                    .absolute()
-                    .inset_0()
+                    .flex_1()
+                    .min_w_0()
                     .flex()
                     .items_center()
                     .justify_center()
+                    .px(px(8.0))
                     .child(center),
             )
+            .child(right)
     }
 
     fn search_popover(&self, cx: &mut Context<Self>, palette: Palette) -> impl IntoElement {
