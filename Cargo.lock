@@ -5638,6 +5638,7 @@ dependencies = [
  "image",
  "lopdf 0.47.0",
  "pdf-extract",
+ "raw-window-handle",
  "rayon",
  "resvg",
  "rust-embed",
@@ -5646,6 +5647,7 @@ dependencies = [
  "smallvec",
  "thiserror 2.0.21",
  "tracing",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

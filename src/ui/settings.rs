@@ -31,7 +31,7 @@ use super::{
 const WATCH_INTERVAL: Duration = Duration::from_secs(1);
 
 const SETTINGS_KEYS: &str = "theme: dark | light | contrast\n\
-vibrancy: opaque | blurred | mica\n\
+vibrancy: opaque | transparent | blurred | mica\n\
 vibrancy_opacity: 0.1 - 1.0\n\
 font_family: system | plex-sans | plex-serif | jetbrains-mono\n\
 font_size: 12 - 18\n\
@@ -601,9 +601,13 @@ impl Root {
                             .into_any_element(),
                     );
                 }
-                if included(&["Transparency", "Window material: opaque, blurred, or mica."]) {
+                if included(&[
+                    "Transparency",
+                    "Window material: transparent, blurred, or mica.",
+                ]) {
                     let options = vec![
                         ("opaque", "Opaque"),
+                        ("transparent", "Transparent"),
                         ("blurred", "Blurred"),
                         ("mica", "Mica"),
                     ];
@@ -619,7 +623,7 @@ impl Root {
                     rows.push(
                         option_row(
                             "Transparency",
-                            "Window material: opaque, blurred, or mica.",
+                            "Window material: transparent, blurred, or mica.",
                             palette,
                             control,
                         )
@@ -628,7 +632,7 @@ impl Root {
                 }
                 if included(&[
                     "Window opacity",
-                    "Window transparency when blurred or mica is enabled.",
+                    "Window transparency when transparent, blurred or mica is enabled.",
                 ]) {
                     let opacity = self.settings.vibrancy_opacity();
                     let fraction = (opacity - MIN_VIBRANCY_OPACITY) / (1.0 - MIN_VIBRANCY_OPACITY);
@@ -636,7 +640,7 @@ impl Root {
                     rows.push(
                         option_row(
                             "Window opacity",
-                            "Window transparency when blurred or mica is enabled.",
+                            "Window transparency when transparent, blurred or mica is enabled.",
                             palette,
                             div()
                                 .flex()

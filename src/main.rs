@@ -18,6 +18,30 @@ use crate::{
     ui::{Root, extensions::CommandRegistry, icons},
 };
 
+#[cfg(target_os = "windows")]
+fn clear_window_frame(window: &gpui::Window) {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use windows_sys::Win32::Graphics::Dwm::{
+        DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE, DwmSetWindowAttribute,
+    };
+
+    let Ok(handle) = HasWindowHandle::window_handle(window) else {
+        return;
+    };
+    let RawWindowHandle::Win32(win32) = handle.as_raw() else {
+        return;
+    };
+    let color = DWMWA_COLOR_NONE;
+    unsafe {
+        DwmSetWindowAttribute(
+            win32.hwnd.get() as *mut core::ffi::c_void,
+            DWMWA_BORDER_COLOR as u32,
+            &color as *const u32 as *const core::ffi::c_void,
+            std::mem::size_of::<u32>() as u32,
+        );
+    }
+}
+
 fn main() {
     let initial_path = std::env::args_os().nth(1).map(PathBuf::from);
     application()
@@ -43,7 +67,9 @@ fn main() {
                     }),
                     ..Default::default()
                 },
-                |_, cx| {
+                |window, cx| {
+                    #[cfg(target_os = "windows")]
+                    clear_window_frame(window);
                     cx.new(|cx| {
                         let mut root = Root::new(cx);
                         if let Some(path) = initial_path.clone() {

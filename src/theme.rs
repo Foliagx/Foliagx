@@ -55,6 +55,7 @@ impl Theme {
 pub enum Vibrancy {
     #[default]
     Opaque,
+    Transparent,
     Blurred,
     Mica,
 }
@@ -62,7 +63,8 @@ pub enum Vibrancy {
 impl Vibrancy {
     pub fn cycle(self) -> Self {
         match self {
-            Self::Opaque => Self::Blurred,
+            Self::Opaque => Self::Transparent,
+            Self::Transparent => Self::Blurred,
             Self::Blurred => Self::Mica,
             Self::Mica => Self::Opaque,
         }
@@ -75,6 +77,7 @@ impl Vibrancy {
     pub fn id(self) -> &'static str {
         match self {
             Self::Opaque => "opaque",
+            Self::Transparent => "transparent",
             Self::Blurred => "blurred",
             Self::Mica => "mica",
         }
@@ -82,6 +85,7 @@ impl Vibrancy {
 
     pub fn from_id(id: &str) -> Option<Self> {
         match id {
+            "transparent" => Some(Self::Transparent),
             "blurred" => Some(Self::Blurred),
             "mica" => Some(Self::Mica),
             "opaque" => Some(Self::Opaque),
@@ -94,6 +98,7 @@ impl Vibrancy {
             .unwrap_or_default()
             .trim()
         {
+            "transparent" => Some(Self::Transparent),
             "blurred" => Some(Self::Blurred),
             "mica" => Some(Self::Mica),
             "opaque" => Some(Self::Opaque),
@@ -106,6 +111,7 @@ impl From<Vibrancy> for WindowBackgroundAppearance {
     fn from(value: Vibrancy) -> Self {
         match value {
             Vibrancy::Opaque => Self::Opaque,
+            Vibrancy::Transparent => Self::Transparent,
             Vibrancy::Blurred => Self::Blurred,
             Vibrancy::Mica => Self::MicaBackdrop,
         }
@@ -174,10 +180,10 @@ impl Palette {
 
     pub fn with_vibrancy(mut self, vibrancy: Vibrancy, opacity: f32) -> Self {
         if vibrancy.is_translucent() {
-            let opacity = opacity.clamp(0.1, 1.0);
-            self.background.a = 0.72 * opacity;
-            self.panel.a = 0.85 * opacity;
-            self.surface.a = 0.88 * opacity;
+            let alpha = opacity.clamp(0.1, 1.0) * 0.62;
+            self.background.a = alpha;
+            self.panel.a = alpha;
+            self.surface.a = (alpha + 0.12).min(1.0);
         }
         self
     }
