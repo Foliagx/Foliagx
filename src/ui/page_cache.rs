@@ -132,6 +132,29 @@ impl PageCache {
     }
 }
 
+/// Page whose top edge sits at `offset` in continuous mode. Missing this
+/// mapping is what made the page indicator go stale while scrolling.
+pub fn page_at_offset(offset: f32, item_height: f32, count: usize) -> usize {
+    if count == 0 {
+        return 0;
+    }
+    let page = (offset.max(0.0) / item_height.max(1.0)).floor() as isize;
+    page.clamp(0, count as isize - 1) as usize
+}
+
+/// Pages worth rendering around `current`: the page itself plus a radius of
+/// neighbours, clamped to the document. Keeping this pure makes the prefetch
+/// window testable without a window or a real PDF.
+pub fn prefetch_pages(current: usize, count: usize, radius: usize) -> Vec<usize> {
+    if count == 0 {
+        return Vec::new();
+    }
+    let current = current.min(count - 1);
+    let start = current.saturating_sub(radius);
+    let end = (current + radius).min(count - 1);
+    (start..=end).collect()
+}
+
 pub fn to_render_image(page: &RenderedPage, rotation: usize, theme: Theme) -> Arc<RenderImage> {
     let (width, height, pixels) = transform_pixels(page, rotation, theme);
     let mut bgra = Vec::with_capacity(pixels.len());
@@ -208,4 +231,76 @@ fn transform_pixels(page: &RenderedPage, rotation: usize, theme: Theme) -> (u32,
         }
     }
     (dst_w as u32, dst_h as u32, out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn page(width: u32, height: u32) -> RenderedPage {
+        RenderedPage {
+            width,
+            height,
+            pixels: vec![0; width as usize * height as usize * 4],
+        }
+    }
+
+    #[test]
+    fn render_key_rounds_scale_to_thousandths() {
+        assert_eq!(RenderKey::new(3, 1.2344).scale_milli, 1234);
+        assert_eq!(RenderKey::new(3, 1.2346).scale_milli, 1235);
+        assert!((RenderKey::new(3, 2.0).scale() - 2.0).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn pending_keys_render_once_until_completed() {
+        let mut cache = PageCache::new();
+        let key = RenderKey::new(0, 1.0);
+        assert!(cache.mark_pending(key));
+        assert!(!cache.mark_pending(key));
+        cache.insert_raw(key, page(2, 2));
+        assert!(cache.raw(key).is_some());
+        assert!(!cache.mark_pending(key));
+    }
+
+    #[test]
+    fn raw_pages_are_evicted_least_recently_used() {
+        let mut cache = PageCache::new();
+        for index in 0..MAX_RAW_PAGES + 4 {
+            cache.insert_raw(RenderKey::new(index, 1.0), page(1, 1));
+        }
+        assert!(cache.raw(RenderKey::new(0, 1.0)).is_none());
+        assert!(cache.raw(RenderKey::new(MAX_RAW_PAGES + 3, 1.0)).is_some());
+    }
+
+    #[test]
+    fn display_size_honours_rotation() {
+        let mut cache = PageCache::new();
+        let key = RenderKey::new(0, 1.0);
+        cache.insert_raw(key, page(200, 100));
+        assert_eq!(cache.display_size(key, 0), (200.0, 100.0));
+        assert_eq!(cache.display_size(key, 1), (100.0, 200.0));
+        assert_eq!(cache.display_size(RenderKey::new(9, 1.0), 0), (0.0, 0.0));
+    }
+
+    #[test]
+    fn prefetch_window_clamps_to_document() {
+        assert_eq!(prefetch_pages(0, 5, 2), vec![0, 1, 2]);
+        assert_eq!(prefetch_pages(4, 5, 2), vec![2, 3, 4]);
+        assert_eq!(prefetch_pages(2, 5, 2), vec![0, 1, 2, 3, 4]);
+        assert_eq!(prefetch_pages(7, 5, 2), vec![2, 3, 4]);
+        assert!(prefetch_pages(0, 0, 2).is_empty());
+    }
+
+    #[test]
+    fn page_at_offset_tracks_the_visible_page() {
+        assert_eq!(page_at_offset(0.0, 100.0, 5), 0);
+        assert_eq!(page_at_offset(99.0, 100.0, 5), 0);
+        assert_eq!(page_at_offset(100.0, 100.0, 5), 1);
+        assert_eq!(page_at_offset(250.0, 100.0, 5), 2);
+        assert_eq!(page_at_offset(10_000.0, 100.0, 5), 4);
+        assert_eq!(page_at_offset(-40.0, 100.0, 5), 0);
+        assert_eq!(page_at_offset(10.0, 0.0, 3), 2);
+        assert_eq!(page_at_offset(10.0, 100.0, 0), 0);
+    }
 }

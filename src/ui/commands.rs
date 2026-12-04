@@ -14,11 +14,13 @@ use swiftleaf::pdf::{OpenError, PdfDocument};
 use crate::{actions::*, recent::config_dir};
 
 use super::{
-    page_cache::{RenderKey, to_rgba_image},
+    page_cache::{RenderKey, page_at_offset, prefetch_pages, to_rgba_image},
     page_view::SelectionRect,
     root::{FitMode, Root, ViewMode},
     sidebar::SidebarTab,
 };
+
+const PREFETCH_RADIUS: usize = 2;
 
 impl Root {
     pub fn ensure_rendered(&mut self, index: usize, key: RenderKey, cx: &mut Context<Self>) {
@@ -113,6 +115,7 @@ impl Root {
                 self.recent.add(&path);
                 self.settings.last_document = Some(path.to_string_lossy().into_owned());
                 self.save_settings();
+                self.prefetch_neighbors(cx);
                 cx.spawn(async move |this, app| {
                     let _ = this.update(app, |_, cx| cx.notify());
                 })
@@ -216,17 +219,31 @@ impl Root {
         if count == 0 {
             return;
         }
-        let page = self.current_page;
-        let mut targets = Vec::new();
-        if page > 0 {
-            targets.push(page - 1);
-        }
-        if page + 1 < count {
-            targets.push(page + 1);
-        }
-        for index in targets {
+        for index in prefetch_pages(self.current_page, count, PREFETCH_RADIUS) {
             let key = RenderKey::new(index, self.render_scale());
             self.ensure_rendered(index, key, cx);
+        }
+    }
+
+    /// Keep the page indicator in sync while the continuous list scrolls.
+    pub(crate) fn sync_current_page(&mut self, cx: &mut Context<Self>) {
+        let count = self.page_count();
+        if count == 0 || self.mode != ViewMode::Continuous {
+            return;
+        }
+        let offset = -self
+            .continuous_scroll
+            .0
+            .borrow()
+            .base_handle
+            .offset()
+            .y
+            .as_f32();
+        let page = page_at_offset(offset, self.item_height(), count);
+        if page != self.current_page {
+            self.current_page = page;
+            cx.notify();
+            self.prefetch_neighbors(cx);
         }
     }
 
@@ -368,11 +385,17 @@ impl Root {
     pub(crate) fn scroll_wheel(
         &mut self,
         event: &ScrollWheelEvent,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if self.settings.progress_bar && self.document.is_some() {
             cx.notify();
+        }
+        if self.mode == ViewMode::Continuous && self.document.is_some() {
+            let weak = cx.weak_entity();
+            window.on_next_frame(move |_, app| {
+                let _ = weak.update(app, |root, cx| root.sync_current_page(cx));
+            });
         }
         if !(event.modifiers.control || event.modifiers.platform) {
             return;
@@ -402,6 +425,7 @@ impl Root {
         ));
         self.set_zoom(next);
         cx.notify();
+        self.prefetch_neighbors(cx);
     }
 
     pub(crate) fn active_scroll_handle(&self) -> ScrollHandle {
@@ -521,17 +545,20 @@ impl Root {
         let zoom = self.zoom * 1.1;
         self.set_zoom(zoom);
         cx.notify();
+        self.prefetch_neighbors(cx);
     }
 
     pub fn zoom_out(&mut self, _: &ZoomOut, _window: &mut Window, cx: &mut Context<Self>) {
         let zoom = self.zoom / 1.1;
         self.set_zoom(zoom);
         cx.notify();
+        self.prefetch_neighbors(cx);
     }
 
     pub fn reset_zoom(&mut self, _: &ResetZoom, _window: &mut Window, cx: &mut Context<Self>) {
         self.set_zoom(1.0);
         cx.notify();
+        self.prefetch_neighbors(cx);
     }
 
     pub fn next_page(&mut self, _: &NextPage, window: &mut Window, cx: &mut Context<Self>) {
@@ -605,6 +632,7 @@ impl Root {
     pub fn rotate(&mut self, _: &Rotate, _window: &mut Window, cx: &mut Context<Self>) {
         self.rotation = (self.rotation + 1) % 4;
         cx.notify();
+        self.prefetch_neighbors(cx);
     }
 
     pub fn export_page(&mut self, _: &ExportPage, _window: &mut Window, cx: &mut Context<Self>) {
@@ -639,6 +667,7 @@ impl Root {
         self.zoom = scale.clamp(0.1, 8.0);
         self.fit_mode = FitMode::Page;
         cx.notify();
+        self.prefetch_neighbors(cx);
     }
 
     pub fn fit_width(&mut self, _: &FitWidth, window: &mut Window, cx: &mut Context<Self>) {
@@ -656,6 +685,7 @@ impl Root {
             .clamp(0.1, 8.0);
         self.fit_mode = FitMode::Width;
         cx.notify();
+        self.prefetch_neighbors(cx);
     }
 
     pub fn next_hit(&mut self, _: &NextHit, window: &mut Window, cx: &mut Context<Self>) {
