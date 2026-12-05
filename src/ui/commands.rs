@@ -226,7 +226,10 @@ impl Root {
         if count == 0 {
             return;
         }
-        for index in prefetch_pages(self.current_page, count, PREFETCH_RADIUS) {
+        let mut pages = prefetch_pages(self.current_page, count, PREFETCH_RADIUS);
+        let current = self.current_page;
+        pages.sort_by_key(|page| (page.abs_diff(current), *page));
+        for index in pages {
             let key = RenderKey::new(index, self.render_scale());
             self.ensure_rendered(index, key, cx);
         }
