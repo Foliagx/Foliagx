@@ -77,6 +77,7 @@ The suite is reproducible and ships with the repository:
 cargo bench --bench pdf_pipeline -- --save-baseline local
 cargo run --release --example bench -- /path/to/sample.pdf --runs=5 --pages=0,1 --scroll-pages=100
 cargo run --release --example scroll_stress -- /path/to/large.pdf --passes=3
+cargo run --release --example scroll_stress -- --synthetic=1000 --passes=2
 bash scripts/compare-readers.sh swiftleaf.csv scripts/readers.example.tsv comparison.csv
 ```
 

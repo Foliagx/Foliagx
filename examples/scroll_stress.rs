@@ -5,45 +5,52 @@ use std::time::Instant;
 use swiftleaf::pdf::PdfDocument;
 
 struct Config {
-    path: PathBuf,
+    path: Option<PathBuf>,
     passes: usize,
     scale: f32,
+    synthetic: Option<usize>,
 }
 
 impl Config {
     fn parse() -> Self {
-        let mut args = std::env::args_os().skip(1);
-        let path = PathBuf::from(
-            args.next()
-                .expect("usage: scroll_stress <pdf-path> [options]"),
-        );
+        let args: Vec<String> = std::env::args().skip(1).collect();
         let mut config = Self {
-            path,
+            path: None,
             passes: 3,
             scale: 96.0 / 72.0,
+            synthetic: None,
         };
-        let rest: Vec<String> = args.map(|arg| arg.to_string_lossy().into_owned()).collect();
         let mut index = 0;
-        while index < rest.len() {
-            let (flag, value) = match rest[index].split_once('=') {
+        while index < args.len() {
+            let (flag, value) = match args[index].split_once('=') {
                 Some((flag, value)) => (flag.to_string(), Some(value.to_string())),
-                None => (rest[index].clone(), None),
+                None => (args[index].clone(), None),
             };
             let mut next = || -> String {
                 if let Some(value) = &value {
                     return value.clone();
                 }
                 index += 1;
-                rest.get(index)
+                args.get(index)
                     .cloned()
                     .unwrap_or_else(|| panic!("missing value for {flag}"))
             };
             match flag.as_str() {
                 "--passes" => config.passes = next().parse().expect("passes must be a number"),
                 "--scale" => config.scale = next().parse().expect("scale must be a number"),
-                other => panic!("unknown option: {other}"),
+                "--synthetic" => {
+                    config.synthetic =
+                        Some(next().parse().expect("synthetic pages must be a number"))
+                }
+                other if other.starts_with("--") => panic!("unknown option: {other}"),
+                _ => config.path = Some(PathBuf::from(&args[index])),
             }
             index += 1;
+        }
+        if config.path.is_none() && config.synthetic.is_none() {
+            panic!(
+                "usage: scroll_stress <pdf-path> [--passes=3] [--scale=1.33] | --synthetic=<pages>"
+            );
         }
         config
     }
@@ -53,6 +60,64 @@ fn percentile(samples: &mut [f64], fraction: f64) -> f64 {
     samples.sort_by(|a, b| a.total_cmp(b));
     let index = ((samples.len() - 1) as f64 * fraction).round() as usize;
     samples[index] * 1000.0
+}
+
+fn synthetic_pdf(pages: usize) -> Vec<u8> {
+    let font_index = 3 + pages * 2;
+    let mut objects: Vec<Vec<u8>> = Vec::with_capacity(font_index + 1);
+    objects.push(b"<< /Type /Catalog /Pages 2 0 R >>".to_vec());
+    let kids: Vec<String> = (0..pages).map(|i| format!("{} 0 R", 3 + i * 2)).collect();
+    objects.push(
+        format!(
+            "<< /Type /Pages /Kids [{}] /Count {} >>",
+            kids.join(" "),
+            pages
+        )
+        .into_bytes(),
+    );
+    let content = b"BT /F1 12 Tf 10 50 Td (scroll stress sample text) Tj ET\n";
+    for index in 0..pages {
+        objects.push(
+            format!(
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /Resources << /Font << /F1 {} 0 R >> >> /Contents {} 0 R >>",
+                font_index,
+                4 + index * 2
+            )
+            .into_bytes(),
+        );
+        objects.push(
+            format!("<< /Length {} >>\nstream\n", content.len())
+                .into_bytes()
+                .into_iter()
+                .chain(content.iter().copied())
+                .chain(b"endstream".iter().copied())
+                .collect(),
+        );
+    }
+    objects.push(b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_vec());
+
+    let mut pdf = b"%PDF-1.4\n".to_vec();
+    let mut offsets = vec![0usize];
+    for (index, object) in objects.iter().enumerate() {
+        offsets.push(pdf.len());
+        pdf.extend_from_slice(format!("{} 0 obj\n", index + 1).as_bytes());
+        pdf.extend_from_slice(object);
+        pdf.extend_from_slice(b"\nendobj\n");
+    }
+    let xref = pdf.len();
+    pdf.extend_from_slice(format!("xref\n0 {}\n", objects.len() + 1).as_bytes());
+    pdf.extend_from_slice(b"0000000000 65535 f \n");
+    for offset in offsets.iter().skip(1) {
+        pdf.extend_from_slice(format!("{offset:010} 00000 n \n").as_bytes());
+    }
+    pdf.extend_from_slice(
+        format!(
+            "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n",
+            objects.len() + 1
+        )
+        .as_bytes(),
+    );
+    pdf
 }
 
 #[cfg(target_os = "windows")]
@@ -82,8 +147,17 @@ fn resident_bytes() -> Option<usize> {
 
 fn main() {
     let config = Config::parse();
-    let document =
-        PdfDocument::open(&config.path, None).expect("open pdf for the scroll stress test");
+    let mut temp_path = None;
+    let path = if let Some(pages) = config.synthetic {
+        let path = std::env::temp_dir().join(format!("swiftleaf_scroll_{pages}.pdf"));
+        std::fs::write(&path, synthetic_pdf(pages)).expect("write synthetic fixture");
+        temp_path = Some(path.clone());
+        path
+    } else {
+        config.path.clone().expect("pdf path or --synthetic")
+    };
+
+    let document = PdfDocument::open(&path, None).expect("open pdf for the scroll stress test");
     let pages = document.page_count();
     assert!(pages > 0, "document has no pages");
 
@@ -140,5 +214,9 @@ fn main() {
             final_rss as f64 / 1e6,
             (final_rss as f64 - baseline as f64) / 1e6
         );
+    }
+
+    if let Some(path) = temp_path {
+        std::fs::remove_file(path).ok();
     }
 }
