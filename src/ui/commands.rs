@@ -2,6 +2,7 @@ use std::{
     path::{Path, PathBuf},
     process::Command,
     sync::Arc,
+    time::Duration,
 };
 
 use gpui::{
@@ -14,16 +15,27 @@ use swiftleaf::pdf::{OpenError, PdfDocument};
 use crate::{actions::*, recent::config_dir};
 
 use super::{
-    page_cache::{RenderKey, page_at_offset, prefetch_pages, to_rgba_image},
+    page_cache::{
+        ImageKey, RenderKey, page_at_offset, prefetch_pages, to_render_image, to_rgba_image,
+    },
     page_view::SelectionRect,
     root::{FitMode, Root, ViewMode},
     sidebar::SidebarTab,
 };
+use crate::theme::Theme;
 
 const PREFETCH_RADIUS: usize = 2;
 
 impl Root {
-    pub fn ensure_rendered(&mut self, index: usize, key: RenderKey, cx: &mut Context<Self>) {
+    pub fn ensure_rendered(
+        &mut self,
+        index: usize,
+        key: RenderKey,
+        rotation: usize,
+        theme: Theme,
+        cancellable: bool,
+        cx: &mut Context<Self>,
+    ) {
         if !self
             .cache
             .lock()
@@ -41,17 +53,38 @@ impl Root {
         };
         let cache = self.cache.clone();
         let weak = cx.weak_entity();
-        let task = cx.background_spawn(async move { document.render_page(index, key.scale()) });
+        let image_key = ImageKey::new(key, rotation, theme);
+        let task = cx.background_spawn(async move {
+            let result = if cancellable {
+                document.render_page_cancellable(index, key.scale())
+            } else {
+                document.render_page(index, key.scale()).map(Some)
+            };
+            result.map(|page| {
+                page.map(|page| {
+                    let image = to_render_image(&page, rotation, theme);
+                    (page, image)
+                })
+            })
+        });
         cx.spawn(async move |_, app| {
             let result = task.await;
             let mut guard = cache.lock().expect("page cache lock");
             match result {
-                Ok(page) => guard.insert_raw(key, page),
+                Ok(Some((page, image))) => {
+                    guard.insert_raw(key, page);
+                    guard.insert_image(image_key, image);
+                }
+                Ok(None) => {
+                    guard.unmark_pending(key);
+                    return;
+                }
                 Err(err) => {
                     guard.unmark_pending(key);
                     let _ = weak.update(app, |root, cx| {
                         root.show_error(format!("Render failed: {err}"), cx);
                     });
+                    return;
                 }
             }
             drop(guard);
@@ -229,10 +262,28 @@ impl Root {
         let mut pages = prefetch_pages(self.current_page, count, PREFETCH_RADIUS);
         let current = self.current_page;
         pages.sort_by_key(|page| (page.abs_diff(current), *page));
+        let rotation = self.rotation;
+        let theme = self.theme;
         for index in pages {
             let key = RenderKey::new(index, self.render_scale());
-            self.ensure_rendered(index, key, cx);
+            self.ensure_rendered(index, key, rotation, theme, true, cx);
         }
+    }
+
+    pub(crate) fn schedule_prefetch(&mut self, cx: &mut Context<Self>) {
+        self.prefetch_epoch = self.prefetch_epoch.wrapping_add(1);
+        let epoch = self.prefetch_epoch;
+        let weak = cx.weak_entity();
+        let timer = cx.background_executor().timer(Duration::from_millis(140));
+        cx.spawn(async move |_, app| {
+            timer.await;
+            let _ = weak.update(app, |root, cx| {
+                if root.prefetch_epoch == epoch {
+                    root.prefetch_neighbors(cx);
+                }
+            });
+        })
+        .detach();
     }
 
     /// Keep the page indicator in sync while the continuous list scrolls.
@@ -253,7 +304,7 @@ impl Root {
         if page != self.current_page {
             self.current_page = page;
             cx.notify();
-            self.prefetch_neighbors(cx);
+            self.schedule_prefetch(cx);
         }
     }
 

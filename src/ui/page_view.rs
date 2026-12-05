@@ -9,7 +9,7 @@ use swiftleaf::pdf::{PdfDocument, SearchHit};
 use crate::theme::{Palette, Theme};
 
 use super::{
-    page_cache::{ImageKey, PageCache, RenderKey, to_render_image},
+    page_cache::{ImageKey, PREVIEW_SCALE, PageCache, RenderKey, to_render_image},
     root::Root,
 };
 
@@ -18,6 +18,8 @@ pub struct SelectionRect {
     pub start: gpui::Point<gpui::Pixels>,
     pub end: gpui::Point<gpui::Pixels>,
 }
+
+const RENDER_RADIUS: usize = 3;
 
 #[derive(Clone)]
 pub struct PageViewData {
@@ -32,6 +34,7 @@ pub struct PageViewData {
     pub hits: Vec<SearchHit>,
     pub active_hit: Option<(usize, usize)>,
     pub show_label: bool,
+    pub current_page: usize,
 }
 
 impl PageViewData {
@@ -61,29 +64,41 @@ pub fn render_page_item(
     let key = RenderKey::new(index, data.scale);
     let image_key = ImageKey::new(key, data.rotation, data.theme);
     let mut cache = data.cache.lock().expect("page cache lock");
+    let mut preview = false;
     let image = if let Some(image) = cache.image(image_key) {
         Some(image)
     } else if let Some(raw) = cache.raw(key) {
         let image = to_render_image(&raw, data.rotation, data.theme);
         cache.insert_image(image_key, image.clone());
         Some(image)
+    } else if let Some(image) = cache.preview(index, data.rotation, data.theme) {
+        preview = true;
+        Some(image)
     } else {
         None
     };
+    let display_size = cache.display_size(key, data.rotation);
     drop(cache);
 
-    if image.is_none() {
+    if (image.is_none() || preview) && data.current_page.abs_diff(index) <= RENDER_RADIUS {
         let root = data.root.clone();
-        let _ = root.update(cx, |root, cx| root.ensure_rendered(index, key, cx));
+        if image.is_none() {
+            let preview_key = RenderKey::new(index, PREVIEW_SCALE);
+            let _ = root.update(cx, |root, cx| {
+                root.ensure_rendered(index, preview_key, data.rotation, data.theme, true, cx)
+            });
+        }
+        let root = data.root.clone();
+        let _ = root.update(cx, |root, cx| {
+            root.ensure_rendered(index, key, data.rotation, data.theme, true, cx)
+        });
     }
 
-    let (width, height) = if image.is_some() {
-        data.cache
-            .lock()
-            .expect("page cache lock")
-            .display_size(key, data.rotation)
+    let (page_width, page_height) = data.page_size(index);
+    let (width, height) = if display_size.0 > 1.0 && display_size.1 > 1.0 {
+        display_size
     } else {
-        data.page_size(index)
+        (page_width, page_height)
     };
     let (width, height) = if width > 1.0 && height > 1.0 {
         (width, height)

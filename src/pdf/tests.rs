@@ -65,6 +65,42 @@ fn open_render_and_search() {
 }
 
 #[test]
+fn renders_pages_from_multiple_threads() {
+    let path = std::env::temp_dir().join("swiftleaf_render_parallel.pdf");
+    std::fs::write(&path, sample_pdf()).unwrap();
+    let doc = PdfDocument::open(&path, None).unwrap();
+    let doc = std::sync::Arc::new(doc);
+    let pages: Vec<_> = (0..4)
+        .map(|index| {
+            let doc = doc.clone();
+            std::thread::spawn(move || {
+                let rendered = doc.render_page(0, 1.0 + index as f32 * 0.5).unwrap();
+                (rendered.width, rendered.height)
+            })
+        })
+        .collect();
+    for (expected_scale, handle) in pages.into_iter().enumerate() {
+        let (width, height) = handle.join().unwrap();
+        let scale = 1.0 + expected_scale as f32 * 0.5;
+        assert!(width as f32 > 200.0 * scale - 2.0);
+        assert!(height as f32 > 100.0 * scale - 2.0);
+    }
+    std::fs::remove_file(path).ok();
+}
+
+#[test]
+fn cancellable_render_drops_pages_outside_the_focus_window() {
+    let path = std::env::temp_dir().join("swiftleaf_render_cancel.pdf");
+    std::fs::write(&path, sample_pdf()).unwrap();
+    let doc = PdfDocument::open(&path, None).unwrap();
+    doc.set_view_focus(1000);
+    assert_eq!(doc.render_page_cancellable(0, 1.0).unwrap(), None);
+    doc.set_view_focus(0);
+    assert!(doc.render_page_cancellable(0, 1.0).unwrap().is_some());
+    std::fs::remove_file(path).ok();
+}
+
+#[test]
 fn font_family_mapping() {
     use super::fonts::font_for_family;
 

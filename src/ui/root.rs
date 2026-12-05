@@ -82,6 +82,7 @@ pub struct Root {
     pub(crate) fit_mode: FitMode,
     pub(crate) sidebar_tab: SidebarTab,
     pub(crate) current_page: usize,
+    pub(crate) prefetch_epoch: u64,
     pub(crate) error: Option<SharedString>,
     pub(crate) error_epoch: u64,
     pub(crate) cache: Arc<Mutex<PageCache>>,
@@ -200,6 +201,7 @@ impl Root {
             fit_mode: FitMode::None,
             sidebar_tab: SidebarTab::Outline,
             current_page: 0,
+            prefetch_epoch: 0,
             error: None,
             error_epoch: 0,
             cache: Arc::new(Mutex::new(PageCache::new())),
@@ -314,6 +316,9 @@ impl Render for Root {
         if self.current_page >= page_count && page_count > 0 {
             self.current_page = page_count - 1;
         }
+        if let Some(document) = self.document.as_ref() {
+            document.set_view_focus(self.current_page);
+        }
         let weak = cx.weak_entity();
 
         let mut root_element = div()
@@ -399,6 +404,7 @@ impl Render for Root {
                 hits: self.hits.clone(),
                 active_hit: self.active_hit.map(|index| (self.hits[index].page, index)),
                 show_label: false,
+                current_page: self.current_page,
             };
             let item_height = view.item_height;
             let canvas_view = view.clone();

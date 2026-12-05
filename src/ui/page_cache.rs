@@ -12,6 +12,7 @@ use crate::theme::Theme;
 
 const MAX_RAW_PAGES: usize = 32;
 const MAX_IMAGES: usize = 48;
+pub const PREVIEW_SCALE: f32 = 0.4;
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct RenderKey {
@@ -94,6 +95,19 @@ impl PageCache {
             self.image_lru.push_back(key);
         }
         image
+    }
+
+    pub fn preview(
+        &mut self,
+        page: usize,
+        rotation: usize,
+        theme: Theme,
+    ) -> Option<Arc<RenderImage>> {
+        self.image(ImageKey::new(
+            RenderKey::new(page, PREVIEW_SCALE),
+            rotation,
+            theme,
+        ))
     }
 
     pub fn insert_image(&mut self, key: ImageKey, image: Arc<RenderImage>) {

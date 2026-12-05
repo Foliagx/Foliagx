@@ -220,7 +220,9 @@ fn thumbnail_item(
     drop(cache);
     if image.is_none() {
         let root = root.clone();
-        let _ = root.update(cx, |root, cx| root.ensure_rendered(index, key, cx));
+        let _ = root.update(cx, |root, cx| {
+            root.ensure_rendered(index, key, rotation, theme, false, cx)
+        });
     }
 
     let page = document.page(index);

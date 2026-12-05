@@ -8,8 +8,9 @@ mod tests;
 
 use std::panic::AssertUnwindSafe;
 use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, SyncSender};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
 
 use hayro::hayro_interpret::InterpreterSettings;
@@ -73,16 +74,28 @@ pub enum OpenError {
     Decryption(String),
 }
 
+type RenderInit = Result<Vec<PageGeometry>, LoadPdfError>;
+
+struct PdfBytes(Vec<u8>);
+
+impl AsRef<[u8]> for PdfBytes {
+    fn as_ref(&self) -> &[u8] {
+        &self.0
+    }
+}
+
 struct RenderRequest {
     index: usize,
     scale: f32,
     family: Option<String>,
     font: Option<fonts::FontData>,
-    reply: SyncSender<Result<RenderedPage, String>>,
+    cancellable: bool,
+    reply: SyncSender<Result<Option<RenderedPage>, String>>,
 }
 
 pub struct PdfDocument {
     renderer: mpsc::Sender<RenderRequest>,
+    focus: Arc<AtomicUsize>,
     extract_doc: Option<pdf_extract::Document>,
     pages: Vec<PageGeometry>,
     empty_page: PageGeometry,
@@ -90,6 +103,9 @@ pub struct PdfDocument {
     text_cache: Vec<OnceLock<Vec<TextSpan>>>,
     encrypted: bool,
 }
+
+const RENDER_RADIUS: usize = 3;
+const CACHE_RESET_INTERVAL: usize = 64;
 
 const _: fn() = || {
     fn assert_send_sync<T: Send + Sync>() {}
@@ -128,7 +144,8 @@ impl PdfDocument {
             (bytes, false)
         };
 
-        let (renderer, initialized) = spawn_renderer(data.clone());
+        let data = Arc::new(PdfBytes(data));
+        let (renderer, initialized, focus) = spawn_renderer(data.clone());
         let pages = initialized
             .recv()
             .map_err(|_| OpenError::InvalidPdf("render thread failed to start".into()))?
@@ -145,10 +162,11 @@ impl PdfDocument {
                 err => OpenError::InvalidPdf(format!("could not parse PDF: {err:?}")),
             })?;
 
-        let extract_doc =
-            std::panic::catch_unwind(AssertUnwindSafe(|| pdf_extract::Document::load_mem(&data)))
-                .ok()
-                .and_then(Result::ok);
+        let extract_doc = std::panic::catch_unwind(AssertUnwindSafe(|| {
+            pdf_extract::Document::load_mem(data.0.as_slice())
+        }))
+        .ok()
+        .and_then(Result::ok);
         let outlines = extract_doc
             .as_ref()
             .map(|doc| outline::parse(doc, pages.len()))
@@ -158,6 +176,7 @@ impl PdfDocument {
 
         Ok(Self {
             renderer,
+            focus,
             extract_doc,
             pages,
             empty_page: PageGeometry {
@@ -187,7 +206,29 @@ impl PdfDocument {
         self.encrypted
     }
 
+    pub fn set_view_focus(&self, page: usize) {
+        self.focus.store(page, Ordering::Relaxed);
+    }
+
     pub fn render_page(&self, index: usize, scale: f32) -> Result<RenderedPage, String> {
+        self.request_page(index, scale, false)
+            .map(|page| page.expect("uncancellable renders always return a page"))
+    }
+
+    pub fn render_page_cancellable(
+        &self,
+        index: usize,
+        scale: f32,
+    ) -> Result<Option<RenderedPage>, String> {
+        self.request_page(index, scale, true)
+    }
+
+    fn request_page(
+        &self,
+        index: usize,
+        scale: f32,
+        cancellable: bool,
+    ) -> Result<Option<RenderedPage>, String> {
         let (family, font) = fonts::settings_font();
         let (reply_tx, reply_rx) = mpsc::sync_channel(1);
         let request = RenderRequest {
@@ -195,6 +236,7 @@ impl PdfDocument {
             scale,
             family,
             font,
+            cancellable,
             reply: reply_tx,
         };
         self.renderer
@@ -229,56 +271,94 @@ impl PdfDocument {
 }
 
 fn spawn_renderer(
-    data: Vec<u8>,
+    data: Arc<PdfBytes>,
 ) -> (
     mpsc::Sender<RenderRequest>,
-    mpsc::Receiver<Result<Vec<PageGeometry>, LoadPdfError>>,
+    mpsc::Receiver<RenderInit>,
+    Arc<AtomicUsize>,
 ) {
     let (request_tx, request_rx) = mpsc::channel::<RenderRequest>();
+    let requests = Arc::new(Mutex::new(request_rx));
     let (init_tx, init_rx) = mpsc::sync_channel(1);
-    thread::Builder::new()
-        .name("swiftleaf-render".into())
-        .spawn(move || run_renderer(data, request_rx, init_tx))
-        .expect("spawn pdf render thread");
-    (request_tx, init_rx)
+    let focus = Arc::new(AtomicUsize::new(0));
+    let workers = thread::available_parallelism()
+        .map(|count| count.get())
+        .unwrap_or(2)
+        .clamp(2, 4);
+    for worker in 0..workers {
+        let data = data.clone();
+        let requests = requests.clone();
+        let renderer_focus = focus.clone();
+        let init_tx = (worker == 0).then(|| init_tx.clone());
+        thread::Builder::new()
+            .name(format!("swiftleaf-render-{worker}"))
+            .spawn(move || run_renderer(data, requests, init_tx, renderer_focus))
+            .expect("spawn pdf render thread");
+    }
+    drop(init_tx);
+    (request_tx, init_rx, focus)
 }
 
 fn run_renderer(
-    data: Vec<u8>,
-    requests: mpsc::Receiver<RenderRequest>,
-    init_tx: SyncSender<Result<Vec<PageGeometry>, LoadPdfError>>,
+    data: Arc<PdfBytes>,
+    requests: Arc<Mutex<mpsc::Receiver<RenderRequest>>>,
+    init_tx: Option<SyncSender<RenderInit>>,
+    focus: Arc<AtomicUsize>,
 ) {
     let pdf = match Pdf::new(data) {
         Ok(pdf) => pdf,
         Err(err) => {
-            let _ = init_tx.send(Err(err));
+            if let Some(init_tx) = init_tx {
+                let _ = init_tx.send(Err(err));
+            }
             return;
         }
     };
-    let pages: Vec<PageGeometry> = pdf
-        .pages()
-        .iter()
-        .enumerate()
-        .map(|(index, page)| {
-            let (width, height) = page.render_dimensions();
-            PageGeometry {
-                index,
-                width,
-                height,
-            }
-        })
-        .collect();
-    let _ = init_tx.send(Ok(pages));
+    if let Some(init_tx) = init_tx {
+        let pages: Vec<PageGeometry> = pdf
+            .pages()
+            .iter()
+            .enumerate()
+            .map(|(index, page)| {
+                let (width, height) = page.render_dimensions();
+                PageGeometry {
+                    index,
+                    width,
+                    height,
+                }
+            })
+            .collect();
+        let _ = init_tx.send(Ok(pages));
+    }
 
     let mut cache = RenderCache::new();
     let mut family: Option<String> = None;
-    while let Ok(request) = requests.recv() {
+    let mut rendered = 0usize;
+    loop {
+        let request = {
+            let receiver = requests.lock().expect("render queue lock");
+            match receiver.recv() {
+                Ok(request) => request,
+                Err(_) => break,
+            }
+        };
+        let focus_page = focus.load(Ordering::Relaxed);
+        if request.cancellable && request.index.abs_diff(focus_page) > RENDER_RADIUS {
+            let _ = request.reply.send(Ok(None));
+            continue;
+        }
         if request.family != family {
             family = request.family.clone();
             cache = RenderCache::new();
+            rendered = 0;
         }
+        if rendered >= CACHE_RESET_INTERVAL {
+            cache = RenderCache::new();
+            rendered = 0;
+        }
+        rendered += 1;
         let result = render_page_with(&pdf, &cache, request.index, request.scale, request.font);
-        let _ = request.reply.send(result);
+        let _ = request.reply.send(result.map(Some));
     }
 }
 
