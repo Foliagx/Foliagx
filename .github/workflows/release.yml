@@ -1,0 +1,76 @@
+name: release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-apple-darwin,aarch64-apple-darwin
+      - run: cargo build --release --target x86_64-apple-darwin
+      - run: cargo build --release --target aarch64-apple-darwin
+      - run: |
+          mkdir -p dist
+          lipo -create \
+            target/x86_64-apple-darwin/release/swiftleaf \
+            target/aarch64-apple-darwin/release/swiftleaf \
+            -output dist/swiftleaf
+          chmod +x dist/swiftleaf
+          tar -czf swiftleaf-universal-apple-darwin.tar.gz -C dist swiftleaf
+      - uses: actions/upload-artifact@v4
+        with:
+          name: swiftleaf-macos-universal
+          path: swiftleaf-universal-apple-darwin.tar.gz
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: ilammy/msvc-dev-cmd@v1
+      - uses: lukka/get-cmake@latest
+      - run: cargo build --release
+      - run: makensis /V4 scripts\installer\windows\swiftleaf.nsi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: swiftleaf-windows-x64
+          path: |
+            swiftleaf-0.1.0-x64-setup.exe
+            target/release/swiftleaf.exe
+
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: sudo apt-get update && sudo apt-get install -y libfuse2
+      - run: cargo build --release
+      - run: cargo install cargo-deb --locked
+      - run: cargo deb --no-build --output swiftleaf_0.1.0_amd64.deb
+      - name: build AppImage
+        run: |
+          curl -L -o linuxdeploy.AppImage https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-x86_64.AppImage
+          curl -L -o linuxdeploy-plugin-appimage.AppImage https://github.com/linuxdeploy/linuxdeploy-plugin-appimage/releases/download/continuous/linuxdeploy-plugin-appimage-x86_64.AppImage
+          chmod +x linuxdeploy.AppImage linuxdeploy-plugin-appimage.AppImage
+          mkdir -p AppDir/usr/bin AppDir/usr/share/applications AppDir/usr/share/icons/hicolor/scalable/apps
+          cp target/release/swiftleaf AppDir/usr/bin/swiftleaf
+          cp resources/linux/swiftleaf.desktop AppDir/usr/share/applications/swiftleaf.desktop
+          cp resources/linux/swiftleaf.desktop AppDir/swiftleaf.desktop
+          cp assets/icon.svg AppDir/usr/share/icons/hicolor/scalable/apps/swiftleaf.svg
+          cp assets/icon.svg AppDir/swiftleaf.svg
+          ./linuxdeploy.AppImage --appdir AppDir --desktop-file AppDir/swiftleaf.desktop --icon-file AppDir/swiftleaf.svg --output appimage
+      - uses: actions/upload-artifact@v4
+        with:
+          name: swiftleaf-linux
+          path: |
+            swiftleaf_0.1.0_amd64.deb
+            Swiftleaf-x86_64.AppImage

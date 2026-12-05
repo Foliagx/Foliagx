@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Swiftleaf
+Comment=Native PDF reader
+Exec=swiftleaf %f
+Icon=swiftleaf
+Terminal=false
+Categories=Office;Viewer;
+MimeType=application/pdf;
