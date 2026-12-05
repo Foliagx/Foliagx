@@ -1,6 +1,6 @@
 use std::path::Path;
 
-const SIZES: [u32; 7] = [16, 24, 32, 48, 64, 128, 256];
+const SIZES: [u32; 8] = [16, 24, 32, 48, 64, 128, 256, 512];
 
 fn straight_rgba(premultiplied: &[u8]) -> Vec<u8> {
     premultiplied
@@ -35,11 +35,13 @@ fn main() {
         .expect("parse assets/icon.svg");
 
     let mut frames = Vec::new();
+    let base = tree.size().width().max(1.0);
     for &size in &SIZES {
         let mut pixmap = resvg::tiny_skia::Pixmap::new(size, size).expect("allocate pixmap");
+        let scale = size as f32 / base;
         resvg::render(
             &tree,
-            resvg::tiny_skia::Transform::identity(),
+            resvg::tiny_skia::Transform::from_scale(scale, scale),
             &mut pixmap.as_mut(),
         );
         let pixels = straight_rgba(pixmap.data());
