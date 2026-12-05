@@ -476,20 +476,33 @@ impl Render for Root {
                 let content = render_sidebar(&sidebar, self.sidebar_tab);
                 Some(if self.settings.animations {
                     div()
+                        .flex_none()
+                        .w(px(sidebar_width))
                         .h_full()
                         .overflow_hidden()
-                        .child(content)
-                        .with_animation(
-                            "sidebar-slide",
-                            gpui::Animation::new(Duration::from_millis(180))
-                                .with_easing(gpui::ease_out_quint()),
-                            move |el, delta| {
-                                el.w(px(sidebar_width * delta)).opacity(0.4 + 0.6 * delta)
-                            },
+                        .child(
+                            div()
+                                .w(px(sidebar_width))
+                                .h_full()
+                                .child(content)
+                                .with_animation(
+                                    "sidebar-slide",
+                                    gpui::Animation::new(Duration::from_millis(180))
+                                        .with_easing(gpui::ease_out_quint()),
+                                    move |el, delta| {
+                                        el.ml(px(-sidebar_width * (1.0 - delta)))
+                                            .opacity(0.5 + 0.5 * delta)
+                                    },
+                                ),
                         )
                         .into_any_element()
                 } else {
-                    content.into_any_element()
+                    div()
+                        .flex_none()
+                        .w(px(sidebar_width))
+                        .h_full()
+                        .child(content)
+                        .into_any_element()
                 })
             } else {
                 None
@@ -652,6 +665,7 @@ impl Root {
                 .items_center()
                 .rounded(px(4.0))
                 .occlude()
+                .cursor(CursorStyle::PointingHand)
                 .text_xs()
                 .text_color(palette.text)
                 .font_features(tabular())
