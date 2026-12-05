@@ -1,0 +1,5 @@
+reader	version	cold_start_ms	first_page_ms	note
+Adobe Acrobat Reader	NA	NA	NA	measure with process start to first painted page
+Skim	NA	NA	NA	macOS only; measure with process start to first painted page
+Okular	NA	NA	NA	measure with process start to first painted page
+pdf.js in Chrome	NA	NA	NA	measure navigation start to first painted page

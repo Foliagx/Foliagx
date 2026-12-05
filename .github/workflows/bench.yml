@@ -1,0 +1,38 @@
+name: bench
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  baseline:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo bench --bench pdf_pipeline -- --save-baseline main
+      - uses: actions/cache/save@v4
+        with:
+          path: target/criterion
+          key: criterion-main-${{ github.sha }}
+
+  regression:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/cache/restore@v4
+        id: baseline
+        with:
+          path: target/criterion
+          key: criterion-main-
+      - run: cargo bench --bench pdf_pipeline -- --save-baseline pr
+      - name: check regression
+        if: steps.baseline.outputs.cache-hit == 'true'
+        run: bash scripts/check-bench-regression.sh target/criterion main pr 10
+      - name: report missing baseline
+        if: steps.baseline.outputs.cache-hit != 'true'
+        run: echo "No main-branch criterion baseline cached; skipping regression comparison."

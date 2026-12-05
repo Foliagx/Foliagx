@@ -28,10 +28,34 @@ tracing = "0.1"
 embed-resource = "3"
 
 [target.'cfg(target_os = "windows")'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Dwm"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_UI_WindowsAndMessaging"] }
 
 [dev-dependencies]
+criterion = "0.5"
 resvg = "0.45"
+
+[[bench]]
+name = "pdf_pipeline"
+harness = false
+
+[profile.release]
+strip = "symbols"
+lto = "thin"
+codegen-units = 1
+
+[package.metadata.deb]
+maintainer = "PotatoZhou <92616697+PotatoZhou@users.noreply.github.com>"
+copyright = "2026, PotatoZhou"
+license-file = ["LICENSE", "4"]
+extended-description = "A fast, native PDF reader built with Rust and GPUI."
+depends = "$auto"
+section = "utils"
+priority = "optional"
+assets = [
+  ["target/release/swiftleaf", "usr/bin/swiftleaf", "755"],
+  ["assets/icon.svg", "usr/share/icons/hicolor/scalable/apps/swiftleaf.svg", "644"],
+  ["resources/linux/swiftleaf.desktop", "usr/share/applications/swiftleaf.desktop", "644"],
+]
 
 [lints.rust]
 linker_messages = "allow"
