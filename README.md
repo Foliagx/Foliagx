@@ -12,10 +12,6 @@
   <a href="https://github.com/PotatoZhou/swiftleaf/pulls"><img src="https://img.shields.io/badge/PRs-welcome-brightgreen.svg" alt="PRs Welcome"></a>
 </p>
 
-<p align="center">
-  <img src="docs/screenshot.png" alt="Swiftleaf PDF main window">
-</p>
-
 ## Features
 
 - Native GPUI window, no browser kernel
@@ -28,31 +24,41 @@
 - Outline navigation and on-demand thumbnails
 - System print and recent files
 - Dark, light and contrast themes
-- Adjustable interface font and size
+- Configurable animation and interface font
+- LaTeX editor with syntax colours and folding
+- Project include tracking and compile-log errors
+- Text-based forward and inverse PDF search
+- Command, symbol and citation completion
 
 ## Install
+
+Download a release artifact for your platform. Every tagged release publishes a macOS universal binary, a Windows x64 installer and Linux AppImage/deb packages.
 
 ### macOS
 
 ```sh
-git clone https://github.com/PotatoZhou/swiftleaf.git
-cd swiftleaf
-cargo build --release
-open target/release/Swiftleaf.app
+tar -xzf swiftleaf-universal-apple-darwin.tar.gz
+./swiftleaf
 ```
 
 ### Windows
 
-```powershell
-git clone https://github.com/PotatoZhou/swiftleaf.git
-cd swiftleaf
-cargo build --release
-.\target\release\swiftleaf.exe
-```
-
-Building from source on Windows requires the Visual Studio C++ build tools and the Windows 10 SDK.
+Run `swiftleaf-0.1.0-x64-setup.exe`, or extract `swiftleaf.exe` from the release archive.
 
 ### Linux
+
+```sh
+chmod +x Swiftleaf-x86_64.AppImage
+./Swiftleaf-x86_64.AppImage
+```
+
+or install the deb package:
+
+```sh
+sudo apt install ./swiftleaf_0.1.0_amd64.deb
+```
+
+### Build from source
 
 ```sh
 git clone https://github.com/PotatoZhou/swiftleaf.git
@@ -61,9 +67,25 @@ cargo build --release
 ./target/release/swiftleaf
 ```
 
+Windows source builds need the Visual Studio C++ build tools and Windows 10 SDK.
+
 ## Benchmark
 
-The benchmark suite is not part of the current milestone. v0.1 performance targets and comparative results will be published here with the criterion suite and end-to-end scripts.
+The suite is reproducible and ships with the repository:
+
+```sh
+cargo bench --bench pdf_pipeline -- --save-baseline local
+cargo run --release --example bench -- /path/to/sample.pdf --runs=5 --pages=0,1 --scroll-pages=100
+bash scripts/compare-readers.sh swiftleaf.csv scripts/readers.example.tsv comparison.csv
+```
+
+`benches/pdf_pipeline.rs` measures document open, page render at three scales and full-text search over a generated 32-page PDF. `examples/bench.rs` emits CSV or JSON for cold open, render, thumbnail, search and a sequential scroll-render cadence. The cadence is a CPU-side proxy, not a GUI frame counter.
+
+Fill `scripts/readers.example.tsv` with measured values for Adobe Acrobat Reader, Skim, Okular and pdf.js before publishing a comparison. The script merges them with Swiftleaf numbers and never invents data. Pull requests run `scripts/check-bench-regression.sh` against the cached `main` criterion baseline and fail when any median regresses by more than 10%.
+
+## LaTeX editor
+
+Press `ctrl-alt-t` to toggle the source editor, `ctrl-alt-o` to open a `.tex` file, `tab` for command completion and `ctrl-enter` to compile with `pdflatex`. Compile errors point to the source line. Forward and inverse search use normalised text matching rather than SyncTeX, so they work best when source text is present verbatim in the PDF. Dynamic plugin loading is not enabled; manifests in the plugins config directory are validated and listed in Settings.
 
 ## License
 

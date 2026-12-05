@@ -18,3 +18,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Settings panel with theme, vibrancy, interface font and size controls.
 - Scrollbar-embedded reading progress with page bubble and drag-to-jump.
 - Recent files list and system print.
+- Plugin manifest validation and a Settings entry for loaded plugins.
+- LaTeX source editor with syntax colours, bracket matching, folding and command completion.
+- LaTeX project include tracking, compile-log error locations and text-based PDF sync.
+- Reproducible criterion benchmarks, end-to-end timing harness and CI regression gate.
+- Release workflows for macOS universal binaries, Windows installers and Linux AppImage/deb packages.
