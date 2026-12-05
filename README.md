@@ -76,10 +76,11 @@ The suite is reproducible and ships with the repository:
 ```sh
 cargo bench --bench pdf_pipeline -- --save-baseline local
 cargo run --release --example bench -- /path/to/sample.pdf --runs=5 --pages=0,1 --scroll-pages=100
+cargo run --release --example scroll_stress -- /path/to/large.pdf --passes=3
 bash scripts/compare-readers.sh swiftleaf.csv scripts/readers.example.tsv comparison.csv
 ```
 
-`benches/pdf_pipeline.rs` measures document open, page render at three scales and full-text search over a generated 32-page PDF. `examples/bench.rs` emits CSV or JSON for cold open, render, thumbnail, search and a sequential scroll-render cadence. The cadence is a CPU-side proxy, not a GUI frame counter.
+`benches/pdf_pipeline.rs` measures document open, page render at three scales and full-text search over a generated 32-page PDF. `examples/bench.rs` emits CSV or JSON for cold open, render, thumbnail, search and a sequential scroll-render cadence. The cadence is a CPU-side proxy, not a GUI frame counter. `examples/scroll_stress.rs` walks every page forward and backward, reporting median, p95 and maximum render latency plus resident-memory growth so long-scroll leaks show up before a release.
 
 Fill `scripts/readers.example.tsv` with measured values for Adobe Acrobat Reader, Skim, Okular and pdf.js before publishing a comparison. The script merges them with Swiftleaf numbers and never invents data. Pull requests run `scripts/check-bench-regression.sh` against the cached `main` criterion baseline and fail when any median regresses by more than 10%.
 
