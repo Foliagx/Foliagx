@@ -1,3 +1,4 @@
+pub mod latex;
 pub mod pdf;
 
 #[path = "recent.rs"]

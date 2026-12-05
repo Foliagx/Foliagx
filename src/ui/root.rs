@@ -16,7 +16,7 @@ use swiftleaf::pdf::{PdfDocument, SearchHit};
 
 use crate::{
     actions::*,
-    recent::RecentFiles,
+    recent::{RecentFiles, config_dir},
     settings::Settings,
     theme::{Palette, Theme, Vibrancy},
 };
@@ -24,9 +24,11 @@ use crate::{
 use super::{
     buttons::{icon_button, nav_button, separator, text_button, window_control},
     controls::tooltip_view,
+    editor::Editor,
     extensions::{CommandStore, PanelStore, ThemeRegistry, ThemeStore},
     page_cache::PageCache,
     page_view::{PageViewData, SelectionRect, render_page_item},
+    plugin::PluginStore,
     progress::TrackBounds,
     settings::{keybinding_rows, panel_registry},
     sidebar::{SidebarData, SidebarTab, render_sidebar},
@@ -58,6 +60,8 @@ pub struct Root {
     pub(crate) show_sidebar: bool,
     pub(crate) show_search: bool,
     pub(crate) show_settings: bool,
+    pub(crate) editor_visible: bool,
+    pub(crate) editor: gpui::Entity<super::editor::Editor>,
     pub(crate) settings_focus: FocusHandle,
     pub(crate) settings_search: gpui::Entity<TextField>,
     pub(crate) settings_category: super::settings::SettingsCategory,
@@ -111,6 +115,12 @@ impl Root {
                 Palette::for_theme(theme).with_vibrancy(vibrancy, settings.vibrancy_opacity())
             });
         let weak = cx.weak_entity();
+        let editor_root = weak.clone();
+        let editor = cx.new(|cx| {
+            Editor::new(cx, palette, move |_, app| {
+                let _ = editor_root.update(app, |_, cx| cx.notify());
+            })
+        });
         let search = weak.clone();
         let recent = weak.clone();
         let password = weak.clone();
@@ -138,7 +148,16 @@ impl Root {
             })
         });
         let commands = CommandStore::with_builtins();
-        let mut panels = panel_registry();
+        let plugins = PluginStore::load_directory(&config_dir().join("plugins"));
+        let mut plugin_names: Vec<String> = Vec::with_capacity(plugins.len());
+        plugin_names.extend(
+            plugins
+                .plugins()
+                .iter()
+                .map(|plugin| format!("{} {}", plugin.name, plugin.version)),
+        );
+        let plugin_errors: Vec<String> = plugins.errors().iter().map(ToString::to_string).collect();
+        let mut panels = panel_registry(plugin_names, plugin_errors);
         panels.register(Box::new(super::settings::KeybindingsSection {
             rows: keybinding_rows(&commands),
         }));
@@ -159,6 +178,8 @@ impl Root {
             show_sidebar: false,
             show_search: false,
             show_settings: false,
+            editor_visible: false,
+            editor,
             settings_focus,
             settings_search,
             settings_category: super::settings::SettingsCategory::Appearance,
@@ -216,6 +237,7 @@ impl Root {
                 .focus_handle()
                 .is_focused(window)
             || self.page_field.read(cx).focus_handle().is_focused(window)
+            || self.editor.read(cx).focus_handle().is_focused(window)
     }
 
     pub(crate) fn page_count(&self) -> usize {
@@ -324,6 +346,8 @@ impl Render for Root {
             .on_action(cx.listener(Self::fit_width))
             .on_action(cx.listener(Self::next_hit))
             .on_action(cx.listener(Self::previous_hit))
+            .on_action(cx.listener(Self::toggle_editor))
+            .on_action(cx.listener(Self::open_tex))
             .on_drop::<ExternalPaths>(cx.listener(Self::on_drop))
             .on_mouse_move(cx.listener(|root, event: &MouseMoveEvent, _, cx| {
                 if root.slider_drag.is_some() {
@@ -360,7 +384,9 @@ impl Render for Root {
         }
         root_element = root_element.child(self.top_bar(cx, palette));
 
-        if has_doc {
+        if self.editor_visible {
+            root_element = root_element.child(self.editor.clone());
+        } else if has_doc {
             let view = PageViewData {
                 root: weak.clone(),
                 document: self.document.clone(),
@@ -829,6 +855,16 @@ impl Root {
                 palette,
                 "Print",
                 |root, window, cx| root.print(&Print, window, cx),
+            ))
+            .child(icon_button(
+                weak.clone(),
+                "editor",
+                "icons/editor.svg",
+                self.editor_visible,
+                false,
+                palette,
+                "LaTeX Editor",
+                |root, window, cx| root.toggle_editor(&ToggleEditor, window, cx),
             ))
             .child(icon_button(
                 weak.clone(),

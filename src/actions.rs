@@ -32,5 +32,15 @@ actions!(
         ToggleSidebar,
         ToggleSearch,
         CloseSettings,
+        ToggleEditor,
+        EditorOpen,
+        EditorBackspace,
+        EditorDelete,
+        EditorLeft,
+        EditorRight,
+        EditorUp,
+        EditorDown,
+        EditorCompile,
+        EditorComplete,
     ]
 );

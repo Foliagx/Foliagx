@@ -715,6 +715,62 @@ impl Root {
         self.go_to_hit(previous, window, cx);
     }
 
+    pub(crate) fn toggle_editor(
+        &mut self,
+        _: &ToggleEditor,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.editor_visible = !self.editor_visible;
+        if self.editor_visible {
+            self.show_settings = false;
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn open_tex(
+        &mut self,
+        _: &EditorOpen,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let receiver = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: None,
+        });
+        let weak = cx.weak_entity();
+        cx.spawn(async move |_, app| match receiver.await {
+            Ok(Ok(Some(paths))) => {
+                if let Some(path) = paths.into_iter().next() {
+                    match std::fs::read_to_string(&path) {
+                        Ok(text) => {
+                            let _ = weak.update(app, |root, cx| {
+                                root.editor_visible = true;
+                                root.editor.update(cx, |editor, cx| {
+                                    editor.set_text(&text, Some(path), cx)
+                                });
+                            });
+                        }
+                        Err(err) => {
+                            let _ = weak.update(app, |root, cx| {
+                                root.show_error(format!("Could not read LaTeX source: {err}"), cx);
+                            });
+                        }
+                    }
+                }
+            }
+            Ok(Ok(None)) => {}
+            _ => {
+                let _ = weak.update(app, |root, cx| {
+                    root.show_error("Could not open the file picker", cx);
+                });
+            }
+        })
+        .detach();
+    }
+
     pub(crate) fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
         self.show_sidebar = !self.show_sidebar;
         if self.show_sidebar {

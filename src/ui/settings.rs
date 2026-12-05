@@ -49,15 +49,17 @@ pub(crate) enum SettingsCategory {
     Reading,
     Keybindings,
     Advanced,
+    Plugins,
     About,
 }
 
-const CATEGORIES: [SettingsCategory; 6] = [
+const CATEGORIES: [SettingsCategory; 7] = [
     SettingsCategory::Appearance,
     SettingsCategory::Typography,
     SettingsCategory::Reading,
     SettingsCategory::Keybindings,
     SettingsCategory::Advanced,
+    SettingsCategory::Plugins,
     SettingsCategory::About,
 ];
 
@@ -69,6 +71,7 @@ impl SettingsCategory {
             Self::Reading => "Reading",
             Self::Keybindings => "Keybindings",
             Self::Advanced => "Advanced",
+            Self::Plugins => "Plugins",
             Self::About => "About",
         }
     }
@@ -80,6 +83,7 @@ impl SettingsCategory {
             Self::Reading => "reading",
             Self::Keybindings => "keybindings",
             Self::Advanced => "advanced",
+            Self::Plugins => "plugins",
             Self::About => "about",
         }
     }
@@ -159,9 +163,61 @@ impl PanelSection for AboutSection {
     }
 }
 
-pub(crate) fn panel_registry() -> PanelStore {
+pub(crate) struct PluginSection {
+    names: Vec<String>,
+    errors: Vec<String>,
+}
+
+impl PanelSection for PluginSection {
+    fn id(&self) -> &'static str {
+        "plugins"
+    }
+
+    fn title(&self) -> &'static str {
+        "Plugins"
+    }
+
+    fn render(&self, palette: Palette) -> AnyElement {
+        let mut section = section_shell(self.title(), palette);
+        if self.names.is_empty() {
+            section = section.child(
+                div()
+                    .text_sm()
+                    .text_color(palette.text)
+                    .child("No plugins loaded"),
+            );
+        } else {
+            for name in &self.names {
+                section =
+                    section.child(div().text_sm().text_color(palette.text).child(name.clone()));
+            }
+        }
+        for error in &self.errors {
+            section = section.child(
+                div()
+                    .text_xs()
+                    .text_color(palette.muted)
+                    .child(error.clone()),
+            );
+        }
+        section
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(palette.muted)
+                    .child("Manifest-only; dynamic loading is not enabled"),
+            )
+            .into_any_element()
+    }
+}
+
+pub(crate) fn panel_registry(plugin_names: Vec<String>, plugin_errors: Vec<String>) -> PanelStore {
     let mut panels = PanelStore::default();
     panels.register(Box::new(AboutSection));
+    panels.register(Box::new(PluginSection {
+        names: plugin_names,
+        errors: plugin_errors,
+    }));
     panels
 }
 
@@ -391,6 +447,8 @@ impl Root {
         ] {
             field.update(cx, |field, cx| field.set_palette(palette, cx));
         }
+        self.editor
+            .update(cx, |editor, cx| editor.set_palette(palette, cx));
         cx.notify();
     }
 
@@ -908,6 +966,13 @@ impl Root {
                 }
                 rows
             }
+            SettingsCategory::Plugins => self
+                .panels
+                .sections()
+                .iter()
+                .filter(|section| section.id() == "plugins")
+                .map(|section| section.render(palette))
+                .collect(),
             SettingsCategory::About => self
                 .panels
                 .sections()

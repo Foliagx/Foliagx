@@ -195,6 +195,34 @@ impl CommandStore {
             builtin("escape", || {
                 KeyBinding::new("escape", CloseSettings, Some("Settings"))
             }),
+            builtin("ctrl-alt-t", || {
+                KeyBinding::new("ctrl-alt-t", ToggleEditor, Some("Swiftleaf"))
+            }),
+            builtin("ctrl-alt-o", || {
+                KeyBinding::new("ctrl-alt-o", EditorOpen, Some("Editor"))
+            }),
+            builtin("backspace", || {
+                KeyBinding::new("backspace", EditorBackspace, Some("Editor"))
+            }),
+            builtin("delete", || {
+                KeyBinding::new("delete", EditorDelete, Some("Editor"))
+            }),
+            builtin("left", || {
+                KeyBinding::new("left", EditorLeft, Some("Editor"))
+            }),
+            builtin("right", || {
+                KeyBinding::new("right", EditorRight, Some("Editor"))
+            }),
+            builtin("up", || KeyBinding::new("up", EditorUp, Some("Editor"))),
+            builtin("down", || {
+                KeyBinding::new("down", EditorDown, Some("Editor"))
+            }),
+            builtin("tab", || {
+                KeyBinding::new("tab", EditorComplete, Some("Editor"))
+            }),
+            builtin("ctrl-enter", || {
+                KeyBinding::new("ctrl-enter", EditorCompile, Some("Editor"))
+            }),
         ];
         for command in commands {
             store.register(command);
