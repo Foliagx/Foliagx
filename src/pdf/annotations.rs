@@ -501,7 +501,7 @@ fn text_from_pdf(raw: &[u8]) -> String {
     }
 }
 
-fn page_space(doc: &Document, page_id: ObjectId) -> PageSpace {
+pub(crate) fn page_space(doc: &Document, page_id: ObjectId) -> PageSpace {
     let media = inherited_rect(doc, page_id, b"MediaBox")
         .unwrap_or_else(|| PdfRect::new(0.0, 0.0, 612.0, 792.0));
     let crop = inherited_rect(doc, page_id, b"CropBox")

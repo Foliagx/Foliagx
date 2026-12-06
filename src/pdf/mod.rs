@@ -1,6 +1,8 @@
 pub mod annotations;
+mod appearance;
 mod fonts;
 mod outline;
+pub mod save;
 mod search;
 mod text;
 
@@ -105,6 +107,7 @@ struct RenderRequest {
 
 pub struct PdfDocument {
     renderer: mpsc::Sender<RenderRequest>,
+    source: Arc<PdfBytes>,
     focus: Arc<AtomicUsize>,
     extract_doc: Option<pdf_extract::Document>,
     pages: Vec<PageGeometry>,
@@ -194,6 +197,7 @@ impl PdfDocument {
 
         Ok(Self {
             renderer,
+            source: data,
             focus,
             extract_doc,
             pages,
@@ -232,6 +236,18 @@ impl PdfDocument {
 
     pub fn annotations(&self) -> &Mutex<annotations::AnnotationStore> {
         &self.annotations
+    }
+
+    pub fn source_bytes(&self) -> &[u8] {
+        &self.source.0
+    }
+
+    pub fn save_with_annotations(&self) -> Result<Vec<u8>, String> {
+        let store = self
+            .annotations
+            .lock()
+            .map_err(|_| "annotation store poisoned".to_string())?;
+        save::write_annotations(&self.source.0, &store)
     }
 
     pub fn set_view_focus(&self, page: usize) {
