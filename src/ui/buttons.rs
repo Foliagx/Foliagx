@@ -1,6 +1,7 @@
 use gpui::{
-    ClickEvent, Context, CursorStyle, Div, InteractiveElement, IntoElement, ParentElement,
-    Stateful, StatefulInteractiveElement, Styled, WeakEntity, Window, div, px, rgba, svg,
+    ClickEvent, Context, CursorStyle, Div, InteractiveElement, IntoElement, MouseButton,
+    ParentElement, Stateful, StatefulInteractiveElement, Styled, WeakEntity, Window, div, px, rgba,
+    svg,
 };
 
 use crate::theme::Palette;
@@ -118,6 +119,54 @@ pub fn icon_button(
         tooltip,
         palette,
     )
+    .child(icon(icon_path, color.into()))
+}
+
+pub fn menu_button(
+    root: WeakEntity<Root>,
+    id: &'static str,
+    icon_path: &'static str,
+    selected: bool,
+    disabled: bool,
+    palette: Palette,
+    tooltip: &'static str,
+) -> impl IntoElement {
+    let color = if selected {
+        palette.accent
+    } else {
+        palette.text
+    };
+    base_button(
+        id,
+        BUTTON,
+        disabled,
+        if selected {
+            palette.highlight.into()
+        } else {
+            palette.hover_overlay.into()
+        },
+        palette,
+    )
+    .bg(if selected {
+        palette.selection
+    } else {
+        rgba(0x00000000)
+    })
+    .tooltip(move |_, cx| tooltip_view(tooltip, palette, cx))
+    .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+        if disabled {
+            return;
+        }
+        cx.stop_propagation();
+        let _ = root.update(cx, |root, cx| {
+            root.open_menu = if root.open_menu == Some(id) {
+                None
+            } else {
+                Some(id)
+            };
+            cx.notify();
+        });
+    })
     .child(icon(icon_path, color.into()))
 }
 

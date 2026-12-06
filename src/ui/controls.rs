@@ -4,14 +4,15 @@ use std::rc::Rc;
 use gpui::{
     Anchor, Animation, AnimationExt, AnyElement, AnyView, App, AppContext, Bounds, BoxShadow,
     Context, CursorStyle, InteractiveElement, IntoElement, MouseButton, ParentElement, Pixels,
-    Render, SharedString, StatefulInteractiveElement, Styled, WeakEntity, Window, anchored, canvas,
-    deferred, div, ease_out_quint, hsla, point, px, rgba,
+    Render, SharedString, StatefulInteractiveElement, Styled, WeakEntity, Window, canvas, div,
+    ease_out_quint, hsla, point, px, rgba,
 };
 
 use std::time::Duration;
 
 use crate::theme::Palette;
 
+use super::menu::MenuEntry;
 use super::root::{Root, tabular};
 
 pub type BoundsCell = Rc<RefCell<Option<Bounds<Pixels>>>>;
@@ -220,82 +221,23 @@ pub fn select_menu(
     if !open {
         return container;
     }
-    let on_select: SelectHandler = Rc::new(on_select);
-    let menu = div()
-        .id(format!("menu-{id}"))
-        .w(px(160.0))
-        .py(px(4.0))
-        .flex()
-        .flex_col()
-        .bg(palette.panel)
-        .border_1()
-        .border_color(palette.border)
-        .rounded(px(4.0))
-        .occlude()
-        .shadow(vec![BoxShadow {
-            color: hsla(0.0, 0.0, 0.0, 0.3),
-            offset: point(px(0.0), px(8.0)),
-            blur_radius: px(20.0),
-            spread_radius: px(0.0),
-        }])
-        .children(options.iter().map(|(value, label)| {
-            let item_root = root.clone();
-            let callback = on_select.clone();
-            let value = *value;
-            let is_selected = value == selected;
-            div()
-                .id(format!("menu-{id}-{value}"))
-                .flex()
-                .items_center()
-                .gap(px(8.0))
-                .px(px(10.0))
-                .py(px(5.0))
-                .text_sm()
-                .text_color(if is_selected {
-                    palette.accent
-                } else {
-                    palette.text
-                })
-                .hover(move |style| style.bg(palette.hover_overlay))
-                .cursor(CursorStyle::PointingHand)
-                .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                    cx.stop_propagation();
-                    let _ = item_root.update(cx, |root, cx| {
-                        root.open_menu = None;
-                        callback(root, value, window, cx);
-                    });
-                })
-                .child(
-                    div()
-                        .w(px(6.0))
-                        .h(px(6.0))
-                        .rounded(px(3.0))
-                        .bg(if is_selected {
-                            palette.accent
-                        } else {
-                            rgba(0x00000000)
-                        }),
-                )
-                .child(*label)
-        }));
-    let menu: gpui::AnyElement = if animate {
-        menu.with_animation(format!("menu-anim-{id}"), animation(), |el, delta| {
-            el.opacity(delta).mt(px((1.0 - delta) * 4.0))
-        })
-        .into_any_element()
-    } else {
-        menu.into_any_element()
-    };
-    container = container.child(
-        deferred(
-            anchored()
-                .anchor(Anchor::TopLeft)
-                .offset(point(px(0.0), px(30.0)))
-                .snap_to_window_with_margin(px(8.0))
-                .child(menu),
-        )
-        .priority(1),
+    let callback: SelectHandler = Rc::new(on_select);
+    let entries = options
+        .into_iter()
+        .map(|(value, label)| MenuEntry::item(value, label, None, true, value == selected))
+        .collect();
+    let menu = super::menu::panel(
+        root.clone(),
+        id,
+        entries,
+        Anchor::TopLeft,
+        point(px(0.0), px(30.0)),
+        160.0,
+        palette,
+        animate,
+        move |root, value, window, cx| callback(root, value, window, cx),
     );
+    container = container.child(menu);
     container
 }
 

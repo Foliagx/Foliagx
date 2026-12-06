@@ -7,10 +7,10 @@ use std::{
 };
 
 use gpui::{
-    AnimationExt, App, AppContext, Context, CursorStyle, ExternalPaths, FocusHandle, Focusable,
-    FontFeatures, InteractiveElement, IntoElement, MouseButton, MouseMoveEvent, MouseUpEvent,
-    ParentElement, Render, ScrollHandle, SharedString, StatefulInteractiveElement, Styled,
-    UniformListScrollHandle, Window, WindowControlArea, div, px, svg, uniform_list,
+    Anchor, AnimationExt, App, AppContext, Context, CursorStyle, ExternalPaths, FocusHandle,
+    Focusable, FontFeatures, InteractiveElement, IntoElement, MouseButton, MouseMoveEvent,
+    MouseUpEvent, ParentElement, Render, ScrollHandle, SharedString, StatefulInteractiveElement,
+    Styled, UniformListScrollHandle, Window, WindowControlArea, div, point, px, svg, uniform_list,
 };
 use swiftleaf::pdf::{PdfDocument, SearchHit};
 
@@ -22,10 +22,11 @@ use crate::{
 };
 
 use super::{
-    buttons::{icon_button, nav_button, separator, text_button, window_control},
+    buttons::{icon_button, menu_button, nav_button, separator, text_button, window_control},
     controls::tooltip_view,
     editor::Editor,
     extensions::{CommandStore, PanelStore, ThemeRegistry, ThemeStore},
+    menu::{MenuEntry, panel},
     page_cache::PageCache,
     page_view::{PageViewData, SelectionRect, render_page_item},
     plugin::PluginStore,
@@ -581,6 +582,103 @@ impl Render for Root {
 }
 
 impl Root {
+    fn toolbar_menu_entries(&self) -> Vec<MenuEntry> {
+        let has_doc = self.document.is_some();
+        vec![
+            MenuEntry::Section("View"),
+            MenuEntry::item(
+                "fit-page",
+                "Fit Page",
+                None,
+                has_doc,
+                self.fit_mode == FitMode::Page,
+            ),
+            MenuEntry::item(
+                "fit-width",
+                "Fit Width",
+                None,
+                has_doc,
+                self.fit_mode == FitMode::Width,
+            ),
+            MenuEntry::item(
+                "continuous",
+                "Continuous",
+                None,
+                has_doc,
+                self.mode == ViewMode::Continuous,
+            ),
+            MenuEntry::item(
+                "single",
+                "Single Page",
+                None,
+                has_doc,
+                self.mode == ViewMode::Single,
+            ),
+            MenuEntry::item("rotate", "Rotate Right", None, has_doc, false),
+            MenuEntry::Separator,
+            MenuEntry::Section("Appearance"),
+            MenuEntry::item("theme", "Toggle Theme", Some("D"), true, false),
+            MenuEntry::item(
+                "vibrancy",
+                "Transparency",
+                None,
+                true,
+                self.vibrancy.is_translucent(),
+            ),
+            MenuEntry::Separator,
+            MenuEntry::Section("Document"),
+            MenuEntry::item("export", "Export Page", None, has_doc, false),
+            MenuEntry::item("print", "Print", None, has_doc, false),
+            MenuEntry::Separator,
+            MenuEntry::Section("Tools"),
+            MenuEntry::item("recent", "Recent Files", None, true, self.show_recent),
+            MenuEntry::item(
+                "editor",
+                "LaTeX Editor",
+                Some("Ctrl Alt T"),
+                true,
+                self.editor_visible,
+            ),
+            MenuEntry::item("settings", "Settings", None, true, self.show_settings),
+        ]
+    }
+
+    fn toolbar_menu_action(
+        &mut self,
+        id: &'static str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match id {
+            "fit-page" => self.fit_page(&FitPage, window, cx),
+            "fit-width" => self.fit_width(&FitWidth, window, cx),
+            "continuous" => {
+                if self.mode != ViewMode::Continuous {
+                    self.mode = ViewMode::Continuous;
+                    cx.notify();
+                }
+            }
+            "single" => {
+                if self.mode != ViewMode::Single {
+                    self.mode = ViewMode::Single;
+                    cx.notify();
+                }
+            }
+            "rotate" => self.rotate(&Rotate, window, cx),
+            "theme" => self.toggle_theme(&ToggleTheme, window, cx),
+            "vibrancy" => self.toggle_vibrancy(&ToggleVibrancy, window, cx),
+            "export" => self.export_page(&ExportPage, window, cx),
+            "print" => self.print(&Print, window, cx),
+            "recent" => {
+                self.show_recent = !self.show_recent;
+                cx.notify();
+            }
+            "editor" => self.toggle_editor(&ToggleEditor, window, cx),
+            "settings" => self.toggle_settings(window, cx),
+            _ => {}
+        }
+    }
+
     fn top_bar(&mut self, cx: &mut Context<Self>, palette: Palette) -> impl IntoElement {
         let weak = cx.weak_entity();
         let has_doc = self.document.is_some();
@@ -700,9 +798,6 @@ impl Root {
                 .into_any_element()
         };
 
-        let fit_selected = self.fit_mode != FitMode::None;
-        let single_selected = self.mode == ViewMode::Single;
-        let vibrancy_selected = self.vibrancy.is_translucent();
         let search_selected = self.show_search;
 
         let page_controls: gpui::AnyElement = if has_doc {
@@ -799,36 +894,6 @@ impl Root {
             ))
             .child(icon_button(
                 weak.clone(),
-                "fit",
-                "icons/fit.svg",
-                fit_selected,
-                !has_doc,
-                palette,
-                "Fit Page or Width",
-                |root, window, cx| root.cycle_fit(window, cx),
-            ))
-            .child(icon_button(
-                weak.clone(),
-                "mode",
-                "icons/pages.svg",
-                single_selected,
-                !has_doc,
-                palette,
-                "Toggle View Mode",
-                |root, window, cx| root.toggle_mode(&ToggleMode, window, cx),
-            ))
-            .child(icon_button(
-                weak.clone(),
-                "rotate",
-                "icons/rotate.svg",
-                false,
-                !has_doc,
-                palette,
-                "Rotate",
-                |root, window, cx| root.rotate(&Rotate, window, cx),
-            ))
-            .child(icon_button(
-                weak.clone(),
                 "search",
                 "icons/search.svg",
                 search_selected,
@@ -837,66 +902,34 @@ impl Root {
                 "Search",
                 |root, window, cx| root.toggle_search(window, cx),
             ))
-            .child(icon_button(
-                weak.clone(),
-                "theme",
-                "icons/theme.svg",
-                false,
-                false,
-                palette,
-                "Toggle Theme",
-                |root, window, cx| root.toggle_theme(&ToggleTheme, window, cx),
-            ))
-            .child(icon_button(
-                weak.clone(),
-                "vibrancy",
-                "icons/vibrancy.svg",
-                vibrancy_selected,
-                false,
-                palette,
-                "Toggle Transparency",
-                |root, window, cx| root.toggle_vibrancy(&ToggleVibrancy, window, cx),
-            ))
-            .child(icon_button(
-                weak.clone(),
-                "export",
-                "icons/export.svg",
-                false,
-                !has_doc,
-                palette,
-                "Export Page",
-                |root, window, cx| root.export_page(&ExportPage, window, cx),
-            ))
-            .child(icon_button(
-                weak.clone(),
-                "print",
-                "icons/print.svg",
-                false,
-                !has_doc,
-                palette,
-                "Print",
-                |root, window, cx| root.print(&Print, window, cx),
-            ))
-            .child(icon_button(
-                weak.clone(),
-                "editor",
-                "icons/editor.svg",
-                self.editor_visible,
-                false,
-                palette,
-                "LaTeX Editor",
-                |root, window, cx| root.toggle_editor(&ToggleEditor, window, cx),
-            ))
-            .child(icon_button(
-                weak.clone(),
-                "settings",
-                "icons/settings.svg",
-                self.show_settings,
-                false,
-                palette,
-                "Settings",
-                |root, window, cx| root.toggle_settings(window, cx),
-            ))
+            .child(
+                div()
+                    .relative()
+                    .flex()
+                    .items_center()
+                    .child(menu_button(
+                        weak.clone(),
+                        "overflow",
+                        "icons/ellipsis.svg",
+                        self.open_menu == Some("overflow"),
+                        false,
+                        palette,
+                        "More",
+                    ))
+                    .children((self.open_menu == Some("overflow")).then(|| {
+                        panel(
+                            weak.clone(),
+                            "overflow",
+                            self.toolbar_menu_entries(),
+                            Anchor::TopRight,
+                            point(px(0.0), px(30.0)),
+                            228.0,
+                            palette,
+                            self.settings.animations,
+                            |root, id, window, cx| root.toolbar_menu_action(id, window, cx),
+                        )
+                    })),
+            )
             .child(separator(palette))
             .child(window_control(
                 "min",

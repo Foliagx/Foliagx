@@ -885,15 +885,4 @@ impl Root {
         window.focus(&self.focus.clone(), cx);
         cx.notify();
     }
-
-    pub(crate) fn cycle_fit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        match self.fit_mode {
-            FitMode::None => self.fit_page(&FitPage, window, cx),
-            FitMode::Page => self.fit_width(&FitWidth, window, cx),
-            FitMode::Width => {
-                self.fit_mode = FitMode::None;
-                cx.notify();
-            }
-        }
-    }
 }

@@ -1,0 +1,223 @@
+use std::rc::Rc;
+
+use gpui::{
+    Anchor, Animation, AnimationExt, AnyElement, BoxShadow, Context, CursorStyle,
+    InteractiveElement, IntoElement, MouseButton, ParentElement, Pixels, Point,
+    StatefulInteractiveElement, Styled, WeakEntity, Window, anchored, deferred, div,
+    ease_out_quint, hsla, point, px, rgba,
+};
+
+use std::time::Duration;
+
+use crate::theme::Palette;
+
+use super::root::Root;
+
+const ANIMATION_MS: u64 = 150;
+
+#[derive(Clone, Debug)]
+pub enum MenuEntry {
+    Section(&'static str),
+    Separator,
+    Item {
+        id: &'static str,
+        label: &'static str,
+        shortcut: Option<&'static str>,
+        enabled: bool,
+        selected: bool,
+    },
+}
+
+impl MenuEntry {
+    pub fn item(
+        id: &'static str,
+        label: &'static str,
+        shortcut: Option<&'static str>,
+        enabled: bool,
+        selected: bool,
+    ) -> Self {
+        Self::Item {
+            id,
+            label,
+            shortcut,
+            enabled,
+            selected,
+        }
+    }
+}
+
+type PickHandler = Rc<dyn Fn(&mut Root, &'static str, &mut Window, &mut Context<Root>)>;
+
+#[allow(clippy::too_many_arguments)]
+pub fn panel(
+    root: WeakEntity<Root>,
+    id: &'static str,
+    entries: Vec<MenuEntry>,
+    anchor: Anchor,
+    offset: Point<Pixels>,
+    width: f32,
+    palette: Palette,
+    animate: bool,
+    on_pick: impl Fn(&mut Root, &'static str, &mut Window, &mut Context<Root>) + 'static,
+) -> AnyElement {
+    let on_pick: PickHandler = Rc::new(on_pick);
+    let menu = div()
+        .id(format!("popover-{id}"))
+        .w(px(width))
+        .p(px(4.0))
+        .flex()
+        .flex_col()
+        .bg(palette.panel)
+        .border_1()
+        .border_color(palette.border)
+        .rounded(px(4.0))
+        .occlude()
+        .shadow(vec![BoxShadow {
+            color: hsla(0.0, 0.0, 0.0, 0.28),
+            offset: point(px(0.0), px(10.0)),
+            blur_radius: px(28.0),
+            spread_radius: px(0.0),
+        }])
+        .children(entries.into_iter().map(|entry| {
+            match entry {
+                MenuEntry::Section(label) => div()
+                    .px(px(8.0))
+                    .pt(px(6.0))
+                    .pb(px(4.0))
+                    .text_xs()
+                    .text_color(palette.muted)
+                    .child(label)
+                    .into_any_element(),
+                MenuEntry::Separator => div()
+                    .h(px(1.0))
+                    .my(px(4.0))
+                    .bg(palette.border)
+                    .into_any_element(),
+                MenuEntry::Item {
+                    id,
+                    label,
+                    shortcut,
+                    enabled,
+                    selected,
+                } => {
+                    let item_root = root.clone();
+                    let callback = on_pick.clone();
+                    div()
+                        .id(format!("popover-{id}-{label}"))
+                        .w_full()
+                        .h(px(26.0))
+                        .px(px(6.0))
+                        .flex()
+                        .items_center()
+                        .gap(px(6.0))
+                        .rounded(px(4.0))
+                        .text_sm()
+                        .text_color(if enabled { palette.text } else { palette.muted })
+                        .cursor(CursorStyle::PointingHand)
+                        .hover(move |style| {
+                            if enabled {
+                                style.bg(palette.hover_overlay)
+                            } else {
+                                style
+                            }
+                        })
+                        .active(move |style| {
+                            if enabled {
+                                style.bg(palette.active_overlay)
+                            } else {
+                                style
+                            }
+                        })
+                        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                            cx.stop_propagation();
+                            if !enabled {
+                                return;
+                            }
+                            let _ = item_root.update(cx, |root, cx| {
+                                root.open_menu = None;
+                                callback(root, id, window, cx);
+                            });
+                        })
+                        .child(
+                            div()
+                                .w(px(12.0))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .child(div().w(px(5.0)).h(px(5.0)).rounded(px(2.5)).bg(
+                                    if selected {
+                                        palette.accent
+                                    } else {
+                                        rgba(0x00000000)
+                                    },
+                                )),
+                        )
+                        .child(div().flex_1().truncate().child(label))
+                        .children(shortcut.map(|hint| {
+                            div()
+                                .text_xs()
+                                .text_color(palette.muted)
+                                .font_features(super::root::tabular())
+                                .child(hint)
+                        }))
+                        .into_any_element()
+                }
+            }
+        }));
+
+    let menu: AnyElement = if animate {
+        menu.with_animation(
+            format!("popover-anim-{id}"),
+            Animation::new(Duration::from_millis(ANIMATION_MS)).with_easing(ease_out_quint()),
+            |el, delta| el.opacity(delta).mt(px((1.0 - delta) * -3.0)),
+        )
+        .into_any_element()
+    } else {
+        menu.into_any_element()
+    };
+
+    deferred(
+        anchored()
+            .anchor(anchor)
+            .offset(offset)
+            .snap_to_window_with_margin(px(8.0))
+            .child(menu),
+    )
+    .priority(2)
+    .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn items_keep_shortcut_enabled_and_selected_state() {
+        let entry = MenuEntry::item("fit", "Fit Page", Some("Ctrl 1"), true, true);
+        match entry {
+            MenuEntry::Item {
+                id,
+                label,
+                shortcut,
+                enabled,
+                selected,
+            } => {
+                assert_eq!(id, "fit");
+                assert_eq!(label, "Fit Page");
+                assert_eq!(shortcut, Some("Ctrl 1"));
+                assert!(enabled);
+                assert!(selected);
+            }
+            _ => panic!("expected item entry"),
+        }
+    }
+
+    #[test]
+    fn sections_and_separators_are_distinct_entries() {
+        assert!(matches!(
+            MenuEntry::Section("View"),
+            MenuEntry::Section("View")
+        ));
+        assert!(matches!(MenuEntry::Separator, MenuEntry::Separator));
+    }
+}
