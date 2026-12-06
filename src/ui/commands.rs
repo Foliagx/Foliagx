@@ -825,6 +825,24 @@ impl Root {
         .detach();
     }
 
+    pub fn toggle_toolbar(
+        &mut self,
+        _: &ToggleToolbar,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.set_toolbar_visible(!self.settings.show_toolbar, cx);
+    }
+
+    pub(crate) fn set_toolbar_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
+        self.settings.show_toolbar = visible;
+        if !visible {
+            self.toolbar_revealed = false;
+        }
+        self.settings.save();
+        cx.notify();
+    }
+
     pub(crate) fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
         self.show_sidebar = !self.show_sidebar;
         if self.show_sidebar {

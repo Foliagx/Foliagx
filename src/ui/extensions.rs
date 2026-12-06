@@ -198,6 +198,12 @@ impl CommandStore {
             builtin("ctrl-alt-t", || {
                 KeyBinding::new("ctrl-alt-t", ToggleEditor, Some("Swiftleaf"))
             }),
+            builtin("ctrl-shift-t", || {
+                KeyBinding::new("ctrl-shift-t", ToggleToolbar, Some("Swiftleaf"))
+            }),
+            builtin("cmd-shift-t", || {
+                KeyBinding::new("cmd-shift-t", ToggleToolbar, Some("Swiftleaf"))
+            }),
             builtin("ctrl-alt-o", || {
                 KeyBinding::new("ctrl-alt-o", EditorOpen, Some("Editor"))
             }),

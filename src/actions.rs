@@ -30,6 +30,7 @@ actions!(
         CancelSearch,
         CancelPage,
         ToggleSidebar,
+        ToggleToolbar,
         ToggleSearch,
         CloseSettings,
         ToggleEditor,

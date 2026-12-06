@@ -28,6 +28,7 @@ pub struct Settings {
     pub font_size: f32,
     pub progress_bar: bool,
     pub animations: bool,
+    pub show_toolbar: bool,
     pub thumbnail_width: f32,
     pub restore_last_document: bool,
     pub last_document: Option<String>,
@@ -43,6 +44,7 @@ impl Default for Settings {
             font_size: 16.0,
             progress_bar: true,
             animations: true,
+            show_toolbar: true,
             thumbnail_width: 200.0,
             restore_last_document: false,
             last_document: None,
@@ -119,6 +121,17 @@ mod tests {
     fn legacy_settings_without_animations_use_default() {
         let settings: Settings = serde_json::from_str(r#"{"theme":"dark"}"#).unwrap();
         assert!(settings.animations);
+        assert!(settings.show_toolbar);
         assert_eq!(settings.vibrancy, "opaque");
+    }
+
+    #[test]
+    fn toolbar_visibility_survives_round_trip() {
+        let settings = Settings {
+            show_toolbar: false,
+            ..Settings::default()
+        };
+        let restored: Settings = serde_json::from_str(&settings.serialize()).unwrap();
+        assert!(!restored.show_toolbar);
     }
 }

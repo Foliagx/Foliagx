@@ -61,6 +61,7 @@ pub struct Root {
     pub(crate) show_sidebar: bool,
     pub(crate) show_search: bool,
     pub(crate) show_settings: bool,
+    pub(crate) toolbar_revealed: bool,
     pub(crate) editor_visible: bool,
     pub(crate) editor: gpui::Entity<super::editor::Editor>,
     pub(crate) settings_focus: FocusHandle,
@@ -180,6 +181,7 @@ impl Root {
             show_sidebar: false,
             show_search: false,
             show_settings: false,
+            toolbar_revealed: false,
             editor_visible: false,
             editor,
             settings_focus,
@@ -353,6 +355,7 @@ impl Render for Root {
             .on_action(cx.listener(Self::next_hit))
             .on_action(cx.listener(Self::previous_hit))
             .on_action(cx.listener(Self::toggle_editor))
+            .on_action(cx.listener(Self::toggle_toolbar))
             .on_action(cx.listener(Self::open_tex))
             .on_drop::<ExternalPaths>(cx.listener(Self::on_drop))
             .on_mouse_move(cx.listener(|root, event: &MouseMoveEvent, _, cx| {
@@ -388,7 +391,11 @@ impl Render for Root {
         if let Some(family) = self.settings.font_family_name() {
             root_element = root_element.font_family(family);
         }
-        root_element = root_element.child(self.top_bar(cx, palette));
+        if self.settings.show_toolbar {
+            root_element = root_element.child(self.top_bar(cx, palette));
+        } else {
+            root_element = root_element.child(self.toolbar_reveal(cx, palette));
+        }
 
         if self.editor_visible {
             root_element = root_element.child(self.editor.clone());
@@ -615,6 +622,17 @@ impl Root {
                 self.mode == ViewMode::Single,
             ),
             MenuEntry::item("rotate", "Rotate Right", None, has_doc, false),
+            MenuEntry::item(
+                "toolbar",
+                if self.settings.show_toolbar {
+                    "Hide Toolbar"
+                } else {
+                    "Show Toolbar"
+                },
+                Some("Ctrl Shift T"),
+                true,
+                false,
+            ),
             MenuEntry::Separator,
             MenuEntry::Section("Appearance"),
             MenuEntry::item("theme", "Toggle Theme", Some("D"), true, false),
@@ -665,6 +683,7 @@ impl Root {
                 }
             }
             "rotate" => self.rotate(&Rotate, window, cx),
+            "toolbar" => self.set_toolbar_visible(!self.settings.show_toolbar, cx),
             "theme" => self.toggle_theme(&ToggleTheme, window, cx),
             "vibrancy" => self.toggle_vibrancy(&ToggleVibrancy, window, cx),
             "export" => self.export_page(&ExportPage, window, cx),
@@ -677,6 +696,156 @@ impl Root {
             "settings" => self.toggle_settings(window, cx),
             _ => {}
         }
+    }
+
+    fn toolbar_reveal(&mut self, cx: &mut Context<Self>, palette: Palette) -> impl IntoElement {
+        let revealed = self.toolbar_revealed || self.open_menu == Some("overflow");
+        let height = if revealed { 46.0 } else { 6.0 };
+        let bar: gpui::AnyElement = if revealed {
+            self.floating_bar(cx, palette).into_any_element()
+        } else {
+            div().into_any_element()
+        };
+        div()
+            .id("toolbar-reveal")
+            .absolute()
+            .top(px(0.0))
+            .left(px(0.0))
+            .right(px(0.0))
+            .h(px(height))
+            .px(px(8.0))
+            .flex()
+            .justify_center()
+            .on_hover(cx.listener(|root, hovered: &bool, _, cx| {
+                if root.toolbar_revealed != *hovered {
+                    root.toolbar_revealed = *hovered;
+                    cx.notify();
+                }
+            }))
+            .child(bar)
+    }
+
+    fn floating_bar(&mut self, cx: &mut Context<Self>, palette: Palette) -> impl IntoElement {
+        let file_name = self
+            .path
+            .as_ref()
+            .and_then(|path| path.file_name())
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "Swiftleaf".to_string());
+        let bar = div()
+            .id("floating-toolbar")
+            .mt(px(6.0))
+            .h(px(36.0))
+            .w_full()
+            .flex()
+            .items_center()
+            .gap(px(2.0))
+            .px(px(6.0))
+            .bg(palette.panel)
+            .border_1()
+            .border_color(palette.border)
+            .rounded(px(4.0))
+            .window_control_area(WindowControlArea::Drag)
+            .shadow(vec![gpui::BoxShadow {
+                color: gpui::hsla(0.0, 0.0, 0.0, 0.3),
+                offset: point(px(0.0), px(4.0)),
+                blur_radius: px(16.0),
+                spread_radius: px(0.0),
+            }])
+            .on_mouse_down(MouseButton::Left, |event, window, cx| {
+                if event.click_count == 2 {
+                    window.zoom_window();
+                    cx.stop_propagation();
+                }
+            })
+            .child(
+                svg()
+                    .path("icons/leaf.svg")
+                    .w(px(15.0))
+                    .h(px(15.0))
+                    .text_color(palette.muted),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .px(px(8.0))
+                    .truncate()
+                    .text_sm()
+                    .font_weight(gpui::FontWeight::MEDIUM)
+                    .text_color(palette.text)
+                    .child(file_name),
+            )
+            .child(self.overflow_control(cx, palette))
+            .child(separator(palette))
+            .child(window_control(
+                "min",
+                WindowControlArea::Min,
+                "icons/minimize.svg",
+                palette,
+                "Minimize",
+            ))
+            .child(window_control(
+                "max",
+                WindowControlArea::Max,
+                "icons/maximize.svg",
+                palette,
+                "Maximize",
+            ))
+            .child(window_control(
+                "close",
+                WindowControlArea::Close,
+                "icons/close.svg",
+                palette,
+                "Close",
+            ));
+        if self.settings.animations {
+            bar.with_animation(
+                ("floating-toolbar", 0_u64),
+                gpui::Animation::new(Duration::from_millis(140))
+                    .with_easing(gpui::ease_out_quint()),
+                |el, delta| el.opacity(delta).mt(px(6.0 - (1.0 - delta) * 4.0)),
+            )
+            .into_any_element()
+        } else {
+            bar.into_any_element()
+        }
+    }
+
+    fn overflow_control(&mut self, cx: &mut Context<Self>, palette: Palette) -> impl IntoElement {
+        let weak = cx.weak_entity();
+        let open = self.open_menu == Some("overflow");
+        let entries = self.toolbar_menu_entries();
+        let animate = self.settings.animations;
+        div()
+            .relative()
+            .flex()
+            .items_center()
+            .child(menu_button(
+                weak.clone(),
+                "overflow",
+                "icons/ellipsis.svg",
+                open,
+                false,
+                palette,
+                "More",
+            ))
+            .children(open.then(|| {
+                panel(
+                    weak,
+                    "overflow",
+                    entries,
+                    Anchor::TopRight,
+                    point(px(0.0), px(30.0)),
+                    228.0,
+                    palette,
+                    animate,
+                    |root, id, window, cx| root.toolbar_menu_action(id, window, cx),
+                )
+            }))
     }
 
     fn top_bar(&mut self, cx: &mut Context<Self>, palette: Palette) -> impl IntoElement {
@@ -902,34 +1071,7 @@ impl Root {
                 "Search",
                 |root, window, cx| root.toggle_search(window, cx),
             ))
-            .child(
-                div()
-                    .relative()
-                    .flex()
-                    .items_center()
-                    .child(menu_button(
-                        weak.clone(),
-                        "overflow",
-                        "icons/ellipsis.svg",
-                        self.open_menu == Some("overflow"),
-                        false,
-                        palette,
-                        "More",
-                    ))
-                    .children((self.open_menu == Some("overflow")).then(|| {
-                        panel(
-                            weak.clone(),
-                            "overflow",
-                            self.toolbar_menu_entries(),
-                            Anchor::TopRight,
-                            point(px(0.0), px(30.0)),
-                            228.0,
-                            palette,
-                            self.settings.animations,
-                            |root, id, window, cx| root.toolbar_menu_action(id, window, cx),
-                        )
-                    })),
-            )
+            .child(self.overflow_control(cx, palette))
             .child(separator(palette))
             .child(window_control(
                 "min",
