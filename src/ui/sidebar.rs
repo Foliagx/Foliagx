@@ -10,8 +10,8 @@ use swiftleaf::pdf::{OutlineItem, PdfDocument};
 use crate::theme::{Palette, Theme};
 
 use super::{
-    controls::tooltip_view,
-    page_cache::{ImageKey, PageCache, RenderKey, to_render_image},
+    controls::{progress_bar, tooltip_view},
+    page_cache::{ImageKey, PageCache, RenderKey, THUMB_PREVIEW_SCALE, to_render_image},
     root::Root,
 };
 
@@ -42,6 +42,7 @@ pub struct SidebarData {
     pub active_page: usize,
     pub thumb_scroll: UniformListScrollHandle,
     pub sidebar_width: f32,
+    pub animate: bool,
 }
 
 pub fn render_sidebar(data: &SidebarData, tab: SidebarTab) -> impl IntoElement {
@@ -71,6 +72,7 @@ pub fn render_sidebar(data: &SidebarData, tab: SidebarTab) -> impl IntoElement {
             let thumb_palette = data.palette;
             let thumb_root = data.root.clone();
             let active = data.active_page;
+            let animate = data.animate;
             let thumb_max_w = data.sidebar_width - 2.0 * SIDEBAR_PADDING;
             uniform_list("thumbnails", count, move |range, _window, cx| {
                 range
@@ -85,6 +87,7 @@ pub fn render_sidebar(data: &SidebarData, tab: SidebarTab) -> impl IntoElement {
                             thumb_palette,
                             &thumb_root,
                             thumb_max_w,
+                            animate,
                             cx,
                         )
                     })
@@ -199,6 +202,7 @@ fn thumbnail_item(
     palette: Palette,
     root: &WeakEntity<Root>,
     thumb_max_w: f32,
+    animate: bool,
     cx: &mut App,
 ) -> AnyElement {
     let Some(document) = document.as_ref() else {
@@ -207,21 +211,28 @@ fn thumbnail_item(
 
     let key = RenderKey::new(index, THUMB_SCALE);
     let image_key = ImageKey::new(key, rotation, theme);
+    let preview_key = RenderKey::new(index, THUMB_PREVIEW_SCALE);
+    let preview_image_key = ImageKey::new(preview_key, rotation, theme);
     let mut cache = cache.lock().expect("page cache lock");
-    let image = if let Some(image) = cache.image(image_key) {
-        Some(image)
-    } else if let Some(raw) = cache.raw(key) {
-        let image = to_render_image(&raw, rotation, theme);
-        cache.insert_image(image_key, image.clone());
-        Some(image)
+    let image = cached_image(&mut cache, key, image_key, rotation, theme);
+    let preview = if image.is_none() {
+        let cached = cache.thumb_preview(index, rotation, theme);
+        cached.or_else(|| cached_image(&mut cache, preview_key, preview_image_key, rotation, theme))
     } else {
         None
     };
+    let needs_full = image.is_none();
+    let needs_preview = needs_full && preview.is_none();
     drop(cache);
-    if image.is_none() {
+    if needs_preview || needs_full {
         let root = root.clone();
         let _ = root.update(cx, |root, cx| {
-            root.ensure_rendered(index, key, rotation, theme, false, cx)
+            if needs_preview {
+                root.ensure_rendered(index, preview_key, rotation, theme, false, cx);
+            }
+            if needs_full {
+                root.ensure_rendered(index, key, rotation, theme, false, cx);
+            }
         });
     }
 
@@ -240,16 +251,20 @@ fn thumbnail_item(
         gpui::rgba(0x00000000)
     };
 
+    let pending = image.is_none();
+    let shown = image.or(preview);
     let page_frame = div()
         .w(px(w))
         .h(px(h))
+        .relative()
+        .overflow_hidden()
         .flex()
         .items_center()
         .justify_center()
         .bg(frame_fill)
         .border_1()
         .border_color(frame_border)
-        .child(if let Some(image) = image {
+        .child(if let Some(image) = shown {
             img(image).w_full().h_full().into_any_element()
         } else {
             div()
@@ -257,7 +272,10 @@ fn thumbnail_item(
                 .text_color(palette.muted)
                 .child(format!("Page {}", index + 1))
                 .into_any_element()
-        });
+        })
+        .children(
+            pending.then(|| progress_bar(("thumb-progress", index as u64), w, palette, animate)),
+        );
 
     let label = format!("{}", index + 1);
     let click_root = root.clone();
@@ -292,6 +310,22 @@ fn thumbnail_item(
                 ),
         )
         .into_any_element()
+}
+
+fn cached_image(
+    cache: &mut PageCache,
+    key: RenderKey,
+    image_key: ImageKey,
+    rotation: usize,
+    theme: Theme,
+) -> Option<Arc<gpui::RenderImage>> {
+    if let Some(image) = cache.image(image_key) {
+        return Some(image);
+    }
+    let raw = cache.raw(key)?;
+    let image = to_render_image(&raw, rotation, theme);
+    cache.insert_image(image_key, image.clone());
+    Some(image)
 }
 
 /// Display size (px) of a page thumbnail at `THUMB_SCALE`, fitted inside the

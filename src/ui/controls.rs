@@ -2,9 +2,9 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use gpui::{
-    Anchor, Animation, AnimationExt, AnyView, App, AppContext, Bounds, BoxShadow, Context,
-    CursorStyle, InteractiveElement, IntoElement, MouseButton, ParentElement, Pixels, Render,
-    SharedString, StatefulInteractiveElement, Styled, WeakEntity, Window, anchored, canvas,
+    Anchor, Animation, AnimationExt, AnyElement, AnyView, App, AppContext, Bounds, BoxShadow,
+    Context, CursorStyle, InteractiveElement, IntoElement, MouseButton, ParentElement, Pixels,
+    Render, SharedString, StatefulInteractiveElement, Styled, WeakEntity, Window, anchored, canvas,
     deferred, div, ease_out_quint, hsla, point, px, rgba,
 };
 
@@ -401,6 +401,44 @@ pub fn slider(
                 root.begin_slider_drag(kind, bounds_cell.clone(), event.position.x, cx)
             });
         })
+}
+
+pub fn progress_bar(
+    id: impl Into<gpui::ElementId>,
+    width: f32,
+    palette: Palette,
+    animate: bool,
+) -> AnyElement {
+    let width = width.max(1.0);
+    let segment = (width * 0.38).max(6.0).min(width);
+    let travel = (width - segment).max(0.0);
+    let bar = div()
+        .absolute()
+        .top(px(0.0))
+        .bottom(px(0.0))
+        .w(px(segment))
+        .rounded(px(1.0))
+        .bg(palette.accent);
+    let bar: AnyElement = if animate {
+        bar.with_animation(
+            id,
+            Animation::new(Duration::from_millis(1100)).repeat(),
+            move |el, delta| el.left(px(travel * delta)),
+        )
+        .into_any_element()
+    } else {
+        bar.left(px(travel * 0.5)).into_any_element()
+    };
+    div()
+        .absolute()
+        .left(px(0.0))
+        .bottom(px(0.0))
+        .w(px(width))
+        .h(px(2.0))
+        .overflow_hidden()
+        .bg(palette.hover_overlay)
+        .child(bar)
+        .into_any_element()
 }
 
 pub fn slider_value_label(value: &str, palette: Palette) -> impl IntoElement {

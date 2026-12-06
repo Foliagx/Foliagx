@@ -13,6 +13,7 @@ use crate::theme::Theme;
 const MAX_RAW_PAGES: usize = 32;
 const MAX_IMAGES: usize = 48;
 pub const PREVIEW_SCALE: f32 = 0.4;
+pub const THUMB_PREVIEW_SCALE: f32 = 0.12;
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct RenderKey {
@@ -105,6 +106,19 @@ impl PageCache {
     ) -> Option<Arc<RenderImage>> {
         self.image(ImageKey::new(
             RenderKey::new(page, PREVIEW_SCALE),
+            rotation,
+            theme,
+        ))
+    }
+
+    pub fn thumb_preview(
+        &mut self,
+        page: usize,
+        rotation: usize,
+        theme: Theme,
+    ) -> Option<Arc<RenderImage>> {
+        self.image(ImageKey::new(
+            RenderKey::new(page, THUMB_PREVIEW_SCALE),
             rotation,
             theme,
         ))
@@ -327,6 +341,23 @@ mod tests {
         }
         assert!(cache.raw(RenderKey::new(0, 1.0)).is_none());
         assert!(cache.raw(RenderKey::new(MAX_RAW_PAGES + 3, 1.0)).is_some());
+    }
+
+    #[test]
+    fn thumbnails_use_their_own_preview_scale() {
+        let mut cache = PageCache::new();
+        let image = to_render_image(&page(2, 2), 0, Theme::Light);
+        cache.insert_image(
+            ImageKey::new(RenderKey::new(4, THUMB_PREVIEW_SCALE), 0, Theme::Light),
+            image,
+        );
+        assert!(cache.thumb_preview(4, 0, Theme::Light).is_some());
+        assert!(cache.thumb_preview(4, 1, Theme::Light).is_none());
+        assert!(
+            cache
+                .image(ImageKey::new(RenderKey::new(4, 0.25), 0, Theme::Light))
+                .is_none()
+        );
     }
 
     #[test]

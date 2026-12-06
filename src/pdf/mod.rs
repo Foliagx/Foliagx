@@ -284,7 +284,7 @@ fn spawn_renderer(
     let workers = thread::available_parallelism()
         .map(|count| count.get())
         .unwrap_or(2)
-        .clamp(2, 4);
+        .clamp(2, 8);
     for worker in 0..workers {
         let data = data.clone();
         let requests = requests.clone();

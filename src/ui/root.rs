@@ -475,6 +475,7 @@ impl Render for Root {
                 active_page: self.current_page,
                 thumb_scroll: self.thumb_scroll.clone(),
                 sidebar_width: self.settings.thumbnail_width(),
+                animate: self.settings.animations,
             };
             let show_sidebar = self.show_sidebar;
             let sidebar_el: Option<gpui::AnyElement> = if show_sidebar {
