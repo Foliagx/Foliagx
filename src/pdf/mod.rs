@@ -1,3 +1,4 @@
+pub mod annotations;
 mod fonts;
 mod outline;
 mod search;
@@ -25,6 +26,15 @@ pub struct PageGeometry {
     pub index: usize,
     pub width: f32,
     pub height: f32,
+    pub media: annotations::PdfRect,
+    pub crop: annotations::PdfRect,
+    pub rotate: u16,
+}
+
+impl PageGeometry {
+    pub fn space(&self) -> annotations::PageSpace {
+        annotations::PageSpace::from_boxes(self.media, self.crop, self.rotate)
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -102,6 +112,7 @@ pub struct PdfDocument {
     outlines: Vec<OutlineItem>,
     text_cache: Vec<OnceLock<Vec<TextSpan>>>,
     encrypted: bool,
+    annotations: Mutex<annotations::AnnotationStore>,
 }
 
 const RENDER_RADIUS: usize = 3;
@@ -144,6 +155,13 @@ impl PdfDocument {
             (bytes, false)
         };
 
+        let (data, owned_annotations) = if annotations::has_owned_annotations(&data) {
+            annotations::load_owned(&data).map_err(|err| {
+                OpenError::InvalidPdf(format!("could not read annotations: {err}"))
+            })?
+        } else {
+            (data, Vec::new())
+        };
         let data = Arc::new(PdfBytes(data));
         let (renderer, initialized, focus) = spawn_renderer(data.clone());
         let pages = initialized
@@ -183,10 +201,16 @@ impl PdfDocument {
                 index: 0,
                 width: 0.0,
                 height: 0.0,
+                media: annotations::PdfRect::default(),
+                crop: annotations::PdfRect::default(),
+                rotate: 0,
             },
             outlines,
             text_cache,
             encrypted,
+            annotations: Mutex::new(annotations::AnnotationStore::from_annotations(
+                owned_annotations,
+            )),
         })
     }
 
@@ -204,6 +228,10 @@ impl PdfDocument {
 
     pub fn is_encrypted(&self) -> bool {
         self.encrypted
+    }
+
+    pub fn annotations(&self) -> &Mutex<annotations::AnnotationStore> {
+        &self.annotations
     }
 
     pub fn set_view_focus(&self, page: usize) {
@@ -321,10 +349,30 @@ fn run_renderer(
             .enumerate()
             .map(|(index, page)| {
                 let (width, height) = page.render_dimensions();
+                let media = page.media_box();
+                let crop = page.intersected_crop_box();
                 PageGeometry {
                     index,
                     width,
                     height,
+                    media: annotations::PdfRect::new(
+                        media.x0 as f32,
+                        media.y0 as f32,
+                        (media.x1 - media.x0) as f32,
+                        (media.y1 - media.y0) as f32,
+                    ),
+                    crop: annotations::PdfRect::new(
+                        crop.x0 as f32,
+                        crop.y0 as f32,
+                        (crop.x1 - crop.x0) as f32,
+                        (crop.y1 - crop.y0) as f32,
+                    ),
+                    rotate: match page.rotation() {
+                        hayro::hayro_syntax::page::Rotation::Horizontal => 90,
+                        hayro::hayro_syntax::page::Rotation::Flipped => 180,
+                        hayro::hayro_syntax::page::Rotation::FlippedHorizontal => 270,
+                        hayro::hayro_syntax::page::Rotation::None => 0,
+                    },
                 }
             })
             .collect();
