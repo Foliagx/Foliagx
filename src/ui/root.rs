@@ -22,6 +22,7 @@ use crate::{
 };
 
 use super::{
+    annotation::AnnotationState,
     buttons::{icon_button, menu_button, nav_button, separator, text_button, window_control},
     controls::tooltip_view,
     editor::Editor,
@@ -94,6 +95,8 @@ pub struct Root {
     pub(crate) recent_query: String,
     pub(crate) password_field: gpui::Entity<TextField>,
     pub(crate) page_field: gpui::Entity<TextField>,
+    pub(crate) annotation: AnnotationState,
+    pub(crate) annotation_text: gpui::Entity<TextField>,
     pub(crate) search_query: String,
     pub(crate) hits: Vec<SearchHit>,
     pub(crate) active_hit: Option<usize>,
@@ -149,6 +152,13 @@ impl Root {
             TextField::new(cx, palette, move |_, app| {
                 let _ = page.update(app, |_, cx| cx.notify());
             })
+        });
+        let annotation = weak.clone();
+        let annotation_text = cx.new(|cx| {
+            TextField::new(cx, palette, move |_, app| {
+                let _ = annotation.update(app, |_, cx| cx.notify());
+            })
+            .placeholder("Text")
         });
         let commands = CommandStore::with_builtins();
         let plugins = PluginStore::load_directory(&config_dir().join("plugins"));
@@ -214,6 +224,8 @@ impl Root {
             recent_query: String::new(),
             password_field,
             page_field,
+            annotation: AnnotationState::default(),
+            annotation_text,
             search_query: String::new(),
             hits: Vec::new(),
             active_hit: None,
@@ -242,6 +254,11 @@ impl Root {
                 .focus_handle()
                 .is_focused(window)
             || self.page_field.read(cx).focus_handle().is_focused(window)
+            || self
+                .annotation_text
+                .read(cx)
+                .focus_handle()
+                .is_focused(window)
             || self.editor.read(cx).focus_handle().is_focused(window)
     }
 
@@ -356,6 +373,13 @@ impl Render for Root {
             .on_action(cx.listener(Self::previous_hit))
             .on_action(cx.listener(Self::toggle_editor))
             .on_action(cx.listener(Self::toggle_toolbar))
+            .on_action(cx.listener(Self::undo_annotation_action))
+            .on_action(cx.listener(Self::redo_annotation_action))
+            .on_action(cx.listener(Self::delete_annotation))
+            .on_action(cx.listener(Self::confirm_annotation_text))
+            .on_action(cx.listener(Self::cancel_annotation))
+            .on_action(cx.listener(Self::save_document))
+            .on_action(cx.listener(Self::save_document_as))
             .on_action(cx.listener(Self::open_tex))
             .on_drop::<ExternalPaths>(cx.listener(Self::on_drop))
             .on_mouse_move(cx.listener(|root, event: &MouseMoveEvent, _, cx| {
@@ -413,6 +437,18 @@ impl Render for Root {
                 active_hit: self.active_hit.map(|index| (self.hits[index].page, index)),
                 show_label: false,
                 current_page: self.current_page,
+                annotations: self
+                    .document
+                    .as_ref()
+                    .and_then(|doc| {
+                        doc.annotations()
+                            .lock()
+                            .ok()
+                            .map(|store| store.annotations().to_vec())
+                    })
+                    .unwrap_or_default(),
+                annotation_draft: self.annotation.draft.clone(),
+                annotation_selected: self.annotation.selected,
             };
             let item_height = view.item_height;
             let canvas_view = view.clone();
@@ -467,11 +503,32 @@ impl Render for Root {
                         )
                 }
             };
+            let annotation_bar: Option<gpui::AnyElement> =
+                if self.annotation.is_active() || self.annotation.selected.is_some() {
+                    Some(
+                        div()
+                            .absolute()
+                            .top(px(8.0))
+                            .left_0()
+                            .right_0()
+                            .flex()
+                            .justify_center()
+                            .child(super::annotation::toolbar(
+                                weak.clone(),
+                                &self.annotation,
+                                palette,
+                            ))
+                            .into_any_element(),
+                    )
+                } else {
+                    None
+                };
             let page_area = div()
                 .relative()
                 .size_full()
                 .child(scroll_area)
-                .children(self.progress_overlay(cx, palette));
+                .children(self.progress_overlay(cx, palette))
+                .children(annotation_bar);
 
             let sidebar = SidebarData {
                 root: weak.clone(),
@@ -557,6 +614,14 @@ impl Render for Root {
             })
             .children(if self.show_settings {
                 vec![self.settings_overlay(cx).into_any_element()]
+            } else {
+                Vec::new()
+            })
+            .children(if self.annotation.text_anchor.is_some() {
+                vec![super::annotation::text_input_panel(
+                    self.annotation_text.clone(),
+                    palette,
+                )]
             } else {
                 Vec::new()
             })
@@ -648,6 +713,21 @@ impl Root {
             MenuEntry::item("export", "Export Page", None, has_doc, false),
             MenuEntry::item("print", "Print", None, has_doc, false),
             MenuEntry::Separator,
+            MenuEntry::Section("Annotate"),
+            MenuEntry::item(
+                "annotate",
+                if self.annotation.is_active() {
+                    "End Annotating"
+                } else {
+                    "Annotate"
+                },
+                None,
+                has_doc,
+                self.annotation.is_active(),
+            ),
+            MenuEntry::item("save", "Save", Some("Ctrl S"), has_doc, false),
+            MenuEntry::item("save-as", "Save As", Some("Ctrl Shift S"), has_doc, false),
+            MenuEntry::Separator,
             MenuEntry::Section("Tools"),
             MenuEntry::item("recent", "Recent Files", None, true, self.show_recent),
             MenuEntry::item(
@@ -687,6 +767,7 @@ impl Root {
             "theme" => self.toggle_theme(&ToggleTheme, window, cx),
             "vibrancy" => self.toggle_vibrancy(&ToggleVibrancy, window, cx),
             "export" => self.export_page(&ExportPage, window, cx),
+            "annotate" | "save" | "save-as" => self.annotation_menu_action(id, window, cx),
             "print" => self.print(&Print, window, cx),
             "recent" => {
                 self.show_recent = !self.show_recent;

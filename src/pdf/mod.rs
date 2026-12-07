@@ -426,6 +426,19 @@ fn run_renderer(
     }
 }
 
+/// Render a page straight from PDF bytes, keeping native annotations visible.
+pub fn render_bytes_with_annotations(
+    bytes: Vec<u8>,
+    index: usize,
+    scale: f32,
+    family: Option<&str>,
+) -> Result<RenderedPage, String> {
+    let pdf = Pdf::new(bytes).map_err(|err| format!("could not read PDF: {err:?}"))?;
+    let cache = RenderCache::new();
+    let font = family.and_then(fonts::font_for_family);
+    render_page_with(&pdf, &cache, index, scale, font)
+}
+
 fn render_page_with<'a>(
     pdf: &'a Pdf,
     cache: &RenderCache<'a>,

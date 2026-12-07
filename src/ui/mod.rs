@@ -1,3 +1,5 @@
+mod annotation;
+mod annotation_commands;
 mod buttons;
 mod commands;
 mod controls;

@@ -117,6 +117,18 @@ impl PageSpace {
             _ => rect,
         }
     }
+
+    /// Invert [`Self::intrinsic`], turning an intrinsically rotated rect back
+    /// into unrotated CropBox space.
+    pub fn from_intrinsic(self, rect: PdfRect) -> PdfRect {
+        let (w, h) = (self.crop.w, self.crop.h);
+        match self.rotate {
+            90 => PdfRect::new(rect.y, h - rect.right(), rect.h, rect.w),
+            180 => PdfRect::new(w - rect.right(), h - rect.bottom(), rect.w, rect.h),
+            270 => PdfRect::new(w - rect.bottom(), rect.x, rect.h, rect.w),
+            _ => rect,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

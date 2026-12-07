@@ -128,6 +128,30 @@ impl Root {
         password: Option<&str>,
         cx: &mut Context<Self>,
     ) {
+        let dirty = self
+            .document
+            .as_ref()
+            .and_then(|document| {
+                document
+                    .annotations()
+                    .lock()
+                    .ok()
+                    .map(|store| store.is_dirty())
+            })
+            .unwrap_or(false);
+        if dirty {
+            match self.save_to_current_path(cx) {
+                Ok(()) => {}
+                Err(error) if error.starts_with("Signed") || error.starts_with("Encrypted") => {
+                    self.show_error("Save a copy before switching documents", cx);
+                    return;
+                }
+                Err(error) => {
+                    self.show_error(error, cx);
+                    return;
+                }
+            }
+        }
         match PdfDocument::open(&path, password) {
             Ok(document) => {
                 self.document = Some(Arc::new(document));
@@ -142,6 +166,12 @@ impl Root {
                 self.hits.clear();
                 self.active_hit = None;
                 self.selection = None;
+                self.annotation.tool = None;
+                self.annotation.selected = None;
+                self.annotation.draft = None;
+                self.annotation.drag = None;
+                self.annotation.text_anchor = None;
+                self.annotation.copy = false;
                 self.zoom = 1.0;
                 self.rotation = 0;
                 self.fit_mode = FitMode::None;
@@ -336,15 +366,31 @@ impl Root {
     }
 
     fn save_page(&mut self, path: &Path, cx: &mut Context<Self>) {
-        let key = RenderKey::new(self.current_page, self.render_scale());
-        let guard = self.cache.lock().expect("page cache lock");
-        let Some(page) = guard.raw(key) else {
-            drop(guard);
-            self.show_error("Page is not rendered yet", cx);
+        let Some(document) = self.document.clone() else {
+            self.show_error("Open a PDF before exporting", cx);
             return;
         };
+        let bytes = match document.save_with_annotations() {
+            Ok(bytes) => bytes,
+            Err(err) => {
+                self.show_error(err, cx);
+                return;
+            }
+        };
+        let family = self.settings.font_family_name();
+        let page = match swiftleaf::pdf::render_bytes_with_annotations(
+            bytes,
+            self.current_page,
+            self.render_scale(),
+            family,
+        ) {
+            Ok(page) => page,
+            Err(err) => {
+                self.show_error(format!("Export failed: {err}"), cx);
+                return;
+            }
+        };
         let image = to_rgba_image(&page, self.rotation);
-        drop(guard);
         if let Err(err) = image::DynamicImage::ImageRgba8(image).save(path) {
             self.show_error(format!("Export failed: {err}"), cx);
         }
@@ -352,10 +398,26 @@ impl Root {
     }
 
     fn print_document(&mut self, cx: &mut Context<Self>) {
-        let Some(path) = self.path.clone() else {
+        let Some(document) = self.document.clone() else {
             self.show_error("Open a PDF before printing", cx);
             return;
         };
+        let bytes = match document.save_with_annotations() {
+            Ok(bytes) => bytes,
+            Err(err) => {
+                self.show_error(err, cx);
+                return;
+            }
+        };
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|elapsed| elapsed.as_millis())
+            .unwrap_or(0);
+        let path = std::env::temp_dir().join(format!("swiftleaf-print-{stamp}.pdf"));
+        if let Err(err) = std::fs::write(&path, &bytes) {
+            self.show_error(format!("Could not prepare the print file: {err}"), cx);
+            return;
+        }
         let result = std::thread::spawn(move || {
             #[cfg(target_os = "windows")]
             {
@@ -405,9 +467,12 @@ impl Root {
     pub(crate) fn mouse_down(
         &mut self,
         event: &MouseDownEvent,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.annotation_mouse_down(event, window, cx) {
+            return;
+        }
         self.selection = Some(SelectionRect {
             start: event.position,
             end: event.position,
@@ -421,6 +486,9 @@ impl Root {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.annotation_mouse_move(event, cx) {
+            return;
+        }
         if self.scrollbar_drag {
             self.scrollbar_drag_move(event, cx);
             return;
@@ -439,6 +507,10 @@ impl Root {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.annotation_mouse_up(cx) {
+            self.scrollbar_drag_end(cx);
+            return;
+        }
         self.scrollbar_drag_end(cx);
         cx.notify();
     }

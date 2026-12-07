@@ -4,11 +4,13 @@ use gpui::{
     AnyElement, App, InteractiveElement, IntoElement, ParentElement, SharedString, Styled,
     WeakEntity, Window, div, img, px,
 };
+use swiftleaf::pdf::annotations::Annotation;
 use swiftleaf::pdf::{PdfDocument, SearchHit};
 
 use crate::theme::{Palette, Theme};
 
 use super::{
+    annotation::{OverlayData, overlay, text_overlay},
     page_cache::{ImageKey, PREVIEW_SCALE, PageCache, RenderKey, to_render_image},
     root::Root,
 };
@@ -35,6 +37,9 @@ pub struct PageViewData {
     pub active_hit: Option<(usize, usize)>,
     pub show_label: bool,
     pub current_page: usize,
+    pub annotations: Vec<Annotation>,
+    pub annotation_draft: Option<Annotation>,
+    pub annotation_selected: Option<u64>,
 }
 
 impl PageViewData {
@@ -162,6 +167,38 @@ pub fn render_page_item(
     }
 
     let label = SharedString::from(format!("{}", index + 1));
+    let has_annotations = data
+        .annotations
+        .iter()
+        .any(|annotation| annotation.page == index)
+        || data
+            .annotation_draft
+            .as_ref()
+            .is_some_and(|annotation| annotation.page == index);
+    if has_annotations || data.annotation_selected.is_some() {
+        page = page.child(overlay(OverlayData {
+            page: index,
+            space: document.page(index).space(),
+            rotation: data.rotation,
+            geometry: document.page(index),
+            scale: data.scale,
+            annotations: &data.annotations,
+            draft: data.annotation_draft.as_ref(),
+            selected: data.annotation_selected,
+            palette: data.palette,
+        }));
+        for text in text_overlay(
+            index,
+            &data.annotations,
+            data.annotation_draft.as_ref(),
+            document.page(index).space(),
+            data.rotation,
+            document.page(index),
+            data.scale,
+        ) {
+            page = page.child(text);
+        }
+    }
     let mut item = div()
         .id(("page", index))
         .w_full()

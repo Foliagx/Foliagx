@@ -14,7 +14,13 @@ pub fn form_xobject(annotation: &Annotation, space: PageSpace) -> Appearance {
     }
     let mut resources = Dictionary::new();
     let mut content = String::new();
-    let rect = space.to_pdf(annotation.rect);
+    let base = space.to_pdf(annotation.rect);
+    let local = |rect: PdfRect| {
+        let rect = space.to_pdf(rect);
+        PdfRect::new(rect.x - base.x, rect.y - base.y, rect.w, rect.h)
+    };
+    let width = base.w.max(0.1);
+    let height = base.h.max(0.1);
     match annotation.kind {
         AnnotationKind::Highlight => {
             let mut graphics = Dictionary::new();
@@ -33,7 +39,7 @@ pub fn form_xobject(annotation: &Annotation, space: PageSpace) -> Appearance {
                 annotation.quads.clone()
             };
             for quad in quads {
-                let quad = space.to_pdf(quad);
+                let quad = local(quad);
                 content.push_str(&format!(
                     "{} {} {} {} re f ",
                     number(quad.x),
@@ -59,7 +65,7 @@ pub fn form_xobject(annotation: &Annotation, space: PageSpace) -> Appearance {
                 } else {
                     quad.y + quad.h * 0.5
                 };
-                let line = space.to_pdf(PdfRect::new(
+                let line = local(PdfRect::new(
                     quad.x,
                     y,
                     quad.w,
@@ -79,23 +85,29 @@ pub fn form_xobject(annotation: &Annotation, space: PageSpace) -> Appearance {
             content.push_str("q ");
             content.push_str(&color_stroke(annotation.color));
             content.push_str(&format!(
-                "{} w {} {} {} {} re S Q\n",
+                "{} w 0 0 {} {} re S Q\n",
                 number(annotation.stroke_width),
-                number(rect.x),
-                number(rect.y),
-                number(rect.w),
-                number(rect.h)
+                number(width),
+                number(height)
             ));
         }
         AnnotationKind::Ellipse => {
             content.push_str("q ");
             content.push_str(&color_stroke(annotation.color));
             content.push_str(&format!("{} w ", number(annotation.stroke_width)));
-            content.push_str(&ellipse_path(rect));
+            content.push_str(&ellipse_path(PdfRect::new(0.0, 0.0, width, height)));
             content.push_str("S Q\n");
         }
         AnnotationKind::Arrow => {
             let (start, end) = arrow_points(annotation);
+            let start = {
+                let point = space.to_pdf(PdfRect::new(start.0, start.1, 0.0, 0.0));
+                (point.x - base.x, point.y - base.y)
+            };
+            let end = {
+                let point = space.to_pdf(PdfRect::new(end.0, end.1, 0.0, 0.0));
+                (point.x - base.x, point.y - base.y)
+            };
             content.push_str("q ");
             content.push_str(&color_stroke(annotation.color));
             content.push_str(&format!("{} w ", number(annotation.stroke_width)));
@@ -138,7 +150,7 @@ pub fn form_xobject(annotation: &Annotation, space: PageSpace) -> Appearance {
             content.push_str(&format!("{} w 1 J 1 j ", number(annotation.stroke_width)));
             let mut points = annotation.points.iter().map(|(x, y)| {
                 let pdf = space.to_pdf(PdfRect::new(*x, *y, 0.0, 0.0));
-                (pdf.x, pdf.y)
+                (pdf.x - base.x, pdf.y - base.y)
             });
             if let Some((x, y)) = points.next() {
                 content.push_str(&format!("{} {} m ", number(x), number(y)));
@@ -158,10 +170,10 @@ pub fn form_xobject(annotation: &Annotation, space: PageSpace) -> Appearance {
     dict.set(
         "BBox",
         Object::Array(vec![
-            number(rect.x).into(),
-            number(rect.y).into(),
-            number(rect.x + rect.w).into(),
-            number(rect.y + rect.h).into(),
+            Object::Real(0.0),
+            Object::Real(0.0),
+            Object::Real(width),
+            Object::Real(height),
         ]),
     );
     dict.set("Resources", Object::Dictionary(resources));
@@ -172,23 +184,20 @@ pub fn form_xobject(annotation: &Annotation, space: PageSpace) -> Appearance {
 }
 
 fn text_appearance(annotation: &Annotation, space: PageSpace) -> Appearance {
-    let rect = space.to_pdf(annotation.rect);
-    let Some((image, smask)) = text_image(
-        &annotation.text,
-        annotation.color,
-        rect.w.max(8.0),
-        rect.h.max(8.0),
-    ) else {
+    let base = space.to_pdf(annotation.rect);
+    let width = base.w.max(8.0);
+    let height = base.h.max(8.0);
+    let Some((image, smask)) = text_image(&annotation.text, annotation.color, width, height) else {
         let mut dict = Dictionary::new();
         dict.set("Type", "XObject");
         dict.set("Subtype", "Form");
         dict.set(
             "BBox",
             Object::Array(vec![
-                number(rect.x).into(),
-                number(rect.y).into(),
-                number(rect.x + rect.w).into(),
-                number(rect.y + rect.h).into(),
+                Object::Real(0.0),
+                Object::Real(0.0),
+                Object::Real(width),
+                Object::Real(height),
             ]),
         );
         return Appearance {
@@ -197,11 +206,9 @@ fn text_appearance(annotation: &Annotation, space: PageSpace) -> Appearance {
         };
     };
     let content = format!(
-        "q {} 0 0 {} {} {} cm /Im0 Do Q\n",
-        number(rect.w),
-        number(rect.h),
-        number(rect.x),
-        number(rect.y)
+        "q {} 0 0 {} 0 0 cm /Im0 Do Q\n",
+        number(width),
+        number(height)
     );
     let mut resources = Dictionary::new();
     let mut xobjects = Dictionary::new();
@@ -213,10 +220,10 @@ fn text_appearance(annotation: &Annotation, space: PageSpace) -> Appearance {
     dict.set(
         "BBox",
         Object::Array(vec![
-            number(rect.x).into(),
-            number(rect.y).into(),
-            number(rect.x + rect.w).into(),
-            number(rect.y + rect.h).into(),
+            Object::Real(0.0),
+            Object::Real(0.0),
+            Object::Real(width),
+            Object::Real(height),
         ]),
     );
     dict.set("Resources", Object::Dictionary(resources));

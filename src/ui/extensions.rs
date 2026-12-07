@@ -163,10 +163,49 @@ impl CommandStore {
                 KeyBinding::new("cmd-alt-c", CopyPageText, Some("Swiftleaf"))
             }),
             builtin("ctrl-shift-z", || {
-                KeyBinding::new("ctrl-shift-z", ToggleTheme, Some("Swiftleaf"))
+                KeyBinding::new("ctrl-shift-z", RedoAnnotation, Some("Swiftleaf"))
             }),
             builtin("cmd-shift-z", || {
-                KeyBinding::new("cmd-shift-z", ToggleTheme, Some("Swiftleaf"))
+                KeyBinding::new("cmd-shift-z", RedoAnnotation, Some("Swiftleaf"))
+            }),
+            builtin("ctrl-z", || {
+                KeyBinding::new("ctrl-z", UndoAnnotation, Some("Swiftleaf"))
+            }),
+            builtin("cmd-z", || {
+                KeyBinding::new("cmd-z", UndoAnnotation, Some("Swiftleaf"))
+            }),
+            builtin("ctrl-y", || {
+                KeyBinding::new("ctrl-y", RedoAnnotation, Some("Swiftleaf"))
+            }),
+            builtin("cmd-y", || {
+                KeyBinding::new("cmd-y", RedoAnnotation, Some("Swiftleaf"))
+            }),
+            builtin("ctrl-s", || {
+                KeyBinding::new("ctrl-s", SaveDocument, Some("Swiftleaf"))
+            }),
+            builtin("cmd-s", || {
+                KeyBinding::new("cmd-s", SaveDocument, Some("Swiftleaf"))
+            }),
+            builtin("ctrl-shift-s", || {
+                KeyBinding::new("ctrl-shift-s", SaveDocumentAs, Some("Swiftleaf"))
+            }),
+            builtin("cmd-shift-s", || {
+                KeyBinding::new("cmd-shift-s", SaveDocumentAs, Some("Swiftleaf"))
+            }),
+            builtin("ctrl-alt-d", || {
+                KeyBinding::new("ctrl-alt-d", ToggleTheme, Some("Swiftleaf"))
+            }),
+            builtin("cmd-alt-d", || {
+                KeyBinding::new("cmd-alt-d", ToggleTheme, Some("Swiftleaf"))
+            }),
+            builtin("escape", || {
+                KeyBinding::new("escape", CancelAnnotation, Some("Swiftleaf"))
+            }),
+            builtin("enter", || {
+                KeyBinding::new("enter", ConfirmAnnotationText, Some("Swiftleaf"))
+            }),
+            builtin("delete", || {
+                KeyBinding::new("delete", DeleteAnnotation, Some("Swiftleaf"))
             }),
             builtin("n", || KeyBinding::new("n", NextPage, Some("Swiftleaf"))),
             builtin("p", || {

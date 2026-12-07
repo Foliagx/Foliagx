@@ -10,6 +10,7 @@ use swiftleaf::pdf::{OutlineItem, PdfDocument};
 use crate::theme::{Palette, Theme};
 
 use super::{
+    annotation::{OverlayData, overlay, text_overlay},
     controls::{progress_bar, tooltip_view},
     page_cache::{ImageKey, PageCache, RenderKey, THUMB_PREVIEW_SCALE, to_render_image},
     root::Root,
@@ -238,6 +239,43 @@ fn thumbnail_item(
 
     let page = document.page(index);
     let (w, h) = thumbnail_display_size(page.width, page.height, rotation, thumb_max_w);
+    let base_w = if rotation.is_multiple_of(2) {
+        page.width * THUMB_SCALE
+    } else {
+        page.height * THUMB_SCALE
+    };
+    let thumb_scale = if base_w > 0.0 {
+        THUMB_SCALE * (w / base_w)
+    } else {
+        THUMB_SCALE
+    };
+    let page_annotations: Vec<_> = document
+        .annotations()
+        .lock()
+        .map(|store| store.on_page(index).cloned().collect())
+        .unwrap_or_default();
+    let annotation_overlay = (!page_annotations.is_empty()).then(|| {
+        overlay(OverlayData {
+            page: index,
+            space: page.space(),
+            rotation,
+            geometry: page,
+            scale: thumb_scale,
+            annotations: &page_annotations,
+            draft: None,
+            selected: None,
+            palette,
+        })
+    });
+    let annotation_text = text_overlay(
+        index,
+        &page_annotations,
+        None,
+        page.space(),
+        rotation,
+        page,
+        thumb_scale,
+    );
 
     let selected = active_page == index;
     let frame_border = if selected {
@@ -273,6 +311,8 @@ fn thumbnail_item(
                 .child(format!("Page {}", index + 1))
                 .into_any_element()
         })
+        .children(annotation_overlay)
+        .children(annotation_text)
         .children(
             pending.then(|| progress_bar(("thumb-progress", index as u64), w, palette, animate)),
         );

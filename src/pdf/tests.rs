@@ -65,6 +65,46 @@ fn open_render_and_search() {
 }
 
 #[test]
+fn saved_annotations_render_in_exported_bytes() {
+    use super::annotations::{Annotation, AnnotationKind, PdfRect};
+
+    let path = std::env::temp_dir().join("swiftleaf_annotation_render.pdf");
+    std::fs::write(&path, sample_pdf()).unwrap();
+    let doc = PdfDocument::open(&path, None).unwrap();
+    doc.annotations().lock().unwrap().add(Annotation::new(
+        1,
+        0,
+        AnnotationKind::Rect,
+        PdfRect::new(120.0, 60.0, 50.0, 20.0),
+    ));
+    let bytes = doc.save_with_annotations().unwrap();
+    assert!(
+        bytes.windows(7).any(|window| window == b"/Annots"),
+        "saved bytes carry no annotation"
+    );
+    let rendered = super::render_bytes_with_annotations(bytes, 0, 1.0, None).unwrap();
+    let pixel = |x: u32, y: u32| {
+        let index = ((y * rendered.width + x) * 4) as usize;
+        &rendered.pixels[index..index + 4]
+    };
+    let tinted = |x: u32, y: u32| {
+        let p = pixel(x, y);
+        p[0] != 255 || p[1] != 255 || p[2] != 255
+    };
+    let border = (118..=172)
+        .flat_map(|x| (58..=82).map(move |y| (x, y)))
+        .any(|(x, y)| tinted(x, y));
+    assert!(border, "annotation border was not painted");
+    assert!(
+        !tinted(145, 70),
+        "annotation interior should stay clear, got {:?}",
+        pixel(145, 70)
+    );
+    assert!(tinted(12, 45), "page text was lost in the render");
+    std::fs::remove_file(path).ok();
+}
+
+#[test]
 fn renders_pages_from_multiple_threads() {
     let path = std::env::temp_dir().join("swiftleaf_render_parallel.pdf");
     std::fs::write(&path, sample_pdf()).unwrap();
