@@ -6,6 +6,7 @@ mod controls;
 mod editor;
 pub(crate) mod extensions;
 pub mod icons;
+mod info;
 mod menu;
 mod page_cache;
 mod page_view;

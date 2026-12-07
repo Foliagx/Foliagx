@@ -512,6 +512,7 @@ impl Root {
         if let Ok(mut store) = document.annotations().lock() {
             store.mark_clean();
         }
+        document.mark_metadata_clean();
         Ok(())
     }
 
@@ -570,10 +571,11 @@ impl Root {
                         Ok(()) => {
                             root.path = Some(destination);
                             root.annotation.copy = true;
-                            if let Some(document) = root.document.as_ref()
-                                && let Ok(mut store) = document.annotations().lock()
-                            {
-                                store.mark_clean();
+                            if let Some(document) = root.document.as_ref() {
+                                if let Ok(mut store) = document.annotations().lock() {
+                                    store.mark_clean();
+                                }
+                                document.mark_metadata_clean();
                             }
                             cx.notify();
                         }

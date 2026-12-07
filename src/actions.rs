@@ -31,6 +31,7 @@ actions!(
         CancelPage,
         ToggleSidebar,
         ToggleToolbar,
+        ToggleInfo,
         ToggleSearch,
         UndoAnnotation,
         RedoAnnotation,

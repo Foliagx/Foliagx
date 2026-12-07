@@ -65,6 +65,22 @@ fn open_render_and_search() {
 }
 
 #[test]
+fn metadata_edits_survive_save() {
+    let path = std::env::temp_dir().join("swiftleaf_metadata.pdf");
+    std::fs::write(&path, sample_pdf()).unwrap();
+    let doc = PdfDocument::open(&path, None).unwrap();
+    doc.metadata().lock().unwrap().title = "标题".into();
+    doc.metadata().lock().unwrap().author = "Zhou".into();
+    doc.mark_metadata_dirty();
+    let bytes = doc.save_with_annotations().unwrap();
+    let metadata = super::metadata::read(&bytes);
+    assert_eq!(metadata.title, "标题");
+    assert_eq!(metadata.author, "Zhou");
+    assert_eq!(metadata.version, "PDF 1.4");
+    std::fs::remove_file(path).ok();
+}
+
+#[test]
 fn saved_annotations_render_in_exported_bytes() {
     use super::annotations::{Annotation, AnnotationKind, PdfRect};
 

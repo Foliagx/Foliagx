@@ -1,6 +1,7 @@
 pub mod annotations;
 mod appearance;
 mod fonts;
+pub mod metadata;
 mod outline;
 pub mod save;
 mod search;
@@ -11,7 +12,7 @@ mod tests;
 
 use std::panic::AssertUnwindSafe;
 use std::path::Path;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, SyncSender};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
@@ -116,6 +117,8 @@ pub struct PdfDocument {
     text_cache: Vec<OnceLock<Vec<TextSpan>>>,
     encrypted: bool,
     annotations: Mutex<annotations::AnnotationStore>,
+    metadata: Mutex<metadata::Metadata>,
+    metadata_dirty: AtomicBool,
 }
 
 const RENDER_RADIUS: usize = 3;
@@ -165,6 +168,7 @@ impl PdfDocument {
         } else {
             (data, Vec::new())
         };
+        let metadata = metadata::read(&data);
         let data = Arc::new(PdfBytes(data));
         let (renderer, initialized, focus) = spawn_renderer(data.clone());
         let pages = initialized
@@ -215,6 +219,8 @@ impl PdfDocument {
             annotations: Mutex::new(annotations::AnnotationStore::from_annotations(
                 owned_annotations,
             )),
+            metadata: Mutex::new(metadata),
+            metadata_dirty: AtomicBool::new(false),
         })
     }
 
@@ -238,6 +244,22 @@ impl PdfDocument {
         &self.annotations
     }
 
+    pub fn metadata(&self) -> &Mutex<metadata::Metadata> {
+        &self.metadata
+    }
+
+    pub fn mark_metadata_dirty(&self) {
+        self.metadata_dirty.store(true, Ordering::Relaxed);
+    }
+
+    pub fn mark_metadata_clean(&self) {
+        self.metadata_dirty.store(false, Ordering::Relaxed);
+    }
+
+    pub fn metadata_is_dirty(&self) -> bool {
+        self.metadata_dirty.load(Ordering::Relaxed)
+    }
+
     pub fn source_bytes(&self) -> &[u8] {
         &self.source.0
     }
@@ -247,7 +269,16 @@ impl PdfDocument {
             .annotations
             .lock()
             .map_err(|_| "annotation store poisoned".to_string())?;
-        save::write_annotations(&self.source.0, &store)
+        let bytes = save::write_annotations(&self.source.0, &store)?;
+        drop(store);
+        if !self.metadata_dirty.load(Ordering::Relaxed) {
+            return Ok(bytes);
+        }
+        let metadata = self
+            .metadata
+            .lock()
+            .map_err(|_| "metadata store poisoned".to_string())?;
+        metadata::write(&bytes, &metadata)
     }
 
     pub fn set_view_focus(&self, page: usize) {

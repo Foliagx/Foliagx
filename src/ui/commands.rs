@@ -128,17 +128,14 @@ impl Root {
         password: Option<&str>,
         cx: &mut Context<Self>,
     ) {
-        let dirty = self
-            .document
-            .as_ref()
-            .and_then(|document| {
-                document
+        let dirty = self.document.as_ref().is_some_and(|document| {
+            document.metadata_is_dirty()
+                || document
                     .annotations()
                     .lock()
-                    .ok()
                     .map(|store| store.is_dirty())
-            })
-            .unwrap_or(false);
+                    .unwrap_or(false)
+        });
         if dirty {
             match self.save_to_current_path(cx) {
                 Ok(()) => {}
@@ -155,6 +152,7 @@ impl Root {
         match PdfDocument::open(&path, password) {
             Ok(document) => {
                 self.document = Some(Arc::new(document));
+                self.sync_info_fields(cx);
                 self.path = Some(path.clone());
                 self.pending_path = None;
                 self.show_password = false;

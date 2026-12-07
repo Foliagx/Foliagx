@@ -27,6 +27,7 @@ use super::{
     controls::tooltip_view,
     editor::Editor,
     extensions::{CommandStore, PanelStore, ThemeRegistry, ThemeStore},
+    info::{InfoData, InfoFields, panel as info_panel},
     menu::{MenuEntry, panel},
     page_cache::PageCache,
     page_view::{PageViewData, SelectionRect, render_page_item},
@@ -62,6 +63,8 @@ pub struct Root {
     pub(crate) show_sidebar: bool,
     pub(crate) show_search: bool,
     pub(crate) show_settings: bool,
+    pub(crate) show_info: bool,
+    pub(crate) info_fields: InfoFields,
     pub(crate) toolbar_revealed: bool,
     pub(crate) editor_visible: bool,
     pub(crate) editor: gpui::Entity<super::editor::Editor>,
@@ -160,6 +163,7 @@ impl Root {
             })
             .placeholder("Text")
         });
+        let info_fields = InfoFields::new(cx, palette, weak.clone());
         let commands = CommandStore::with_builtins();
         let plugins = PluginStore::load_directory(&config_dir().join("plugins"));
         let mut plugin_names: Vec<String> = Vec::with_capacity(plugins.len());
@@ -191,6 +195,8 @@ impl Root {
             show_sidebar: false,
             show_search: false,
             show_settings: false,
+            show_info: false,
+            info_fields,
             toolbar_revealed: false,
             editor_visible: false,
             editor,
@@ -260,6 +266,11 @@ impl Root {
                 .focus_handle()
                 .is_focused(window)
             || self.editor.read(cx).focus_handle().is_focused(window)
+            || self
+                .info_fields
+                .all()
+                .iter()
+                .any(|field| field.read(cx).focus_handle().is_focused(window))
     }
 
     pub(crate) fn page_count(&self) -> usize {
@@ -373,6 +384,7 @@ impl Render for Root {
             .on_action(cx.listener(Self::previous_hit))
             .on_action(cx.listener(Self::toggle_editor))
             .on_action(cx.listener(Self::toggle_toolbar))
+            .on_action(cx.listener(Self::toggle_info))
             .on_action(cx.listener(Self::undo_annotation_action))
             .on_action(cx.listener(Self::redo_annotation_action))
             .on_action(cx.listener(Self::delete_annotation))
@@ -579,13 +591,38 @@ impl Render for Root {
             } else {
                 None
             };
+            let info_el: Option<gpui::AnyElement> = if self.show_info && has_doc {
+                let document = self.document.as_ref().expect("document present");
+                let metadata = document
+                    .metadata()
+                    .lock()
+                    .map(|value| value.clone())
+                    .unwrap_or_default();
+                Some(info_panel(InfoData {
+                    fields: &self.info_fields,
+                    metadata: &metadata,
+                    page_count,
+                    size: self
+                        .path
+                        .as_ref()
+                        .and_then(|path| std::fs::metadata(path).ok())
+                        .map(|meta| meta.len()),
+                    encrypted: document.is_encrypted(),
+                    width: self.settings.thumbnail_width(),
+                    palette,
+                    animate: self.settings.animations,
+                }))
+            } else {
+                None
+            };
             root_element = root_element.child(
                 div()
                     .flex_1()
                     .flex()
                     .min_h(px(0.0))
                     .children(sidebar_el.into_iter().collect::<Vec<_>>())
-                    .child(page_area),
+                    .child(page_area)
+                    .children(info_el.into_iter().collect::<Vec<_>>()),
             );
         } else {
             root_element = root_element.child(self.empty_state(cx, palette));
@@ -710,6 +747,13 @@ impl Root {
             ),
             MenuEntry::Separator,
             MenuEntry::Section("Document"),
+            MenuEntry::item(
+                "info",
+                "Document Info",
+                Some("Ctrl I"),
+                has_doc,
+                self.show_info,
+            ),
             MenuEntry::item("export", "Export Page", None, has_doc, false),
             MenuEntry::item("print", "Print", None, has_doc, false),
             MenuEntry::Separator,
@@ -766,6 +810,7 @@ impl Root {
             "toolbar" => self.set_toolbar_visible(!self.settings.show_toolbar, cx),
             "theme" => self.toggle_theme(&ToggleTheme, window, cx),
             "vibrancy" => self.toggle_vibrancy(&ToggleVibrancy, window, cx),
+            "info" => self.toggle_info(&ToggleInfo, window, cx),
             "export" => self.export_page(&ExportPage, window, cx),
             "annotate" | "save" | "save-as" => self.annotation_menu_action(id, window, cx),
             "print" => self.print(&Print, window, cx),
