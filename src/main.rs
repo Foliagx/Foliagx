@@ -70,7 +70,7 @@ fn main() {
                 |window, cx| {
                     #[cfg(target_os = "windows")]
                     clear_window_frame(window);
-                    cx.new(|cx| {
+                    let root = cx.new(|cx| {
                         let mut root = Root::new(cx);
                         if let Some(path) = initial_path.clone() {
                             root.open_path(path, cx);
@@ -83,7 +83,14 @@ fn main() {
                             }
                         }
                         root
-                    })
+                    });
+                    let close_root = root.downgrade();
+                    window.on_window_should_close(cx, move |window, cx| {
+                        close_root
+                            .update(cx, |root, cx| root.request_close(window, cx))
+                            .unwrap_or(true)
+                    });
+                    root
                 },
             )
             .unwrap();

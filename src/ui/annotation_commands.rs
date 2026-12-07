@@ -547,6 +547,31 @@ impl Root {
         self.save_document_as_dialog(cx);
     }
 
+    pub fn request_close(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let dirty = self.document.as_ref().is_some_and(|document| {
+            document.metadata_is_dirty()
+                || document
+                    .annotations()
+                    .lock()
+                    .map(|store| store.is_dirty())
+                    .unwrap_or(false)
+        });
+        if !dirty {
+            return true;
+        }
+        match self.save_to_current_path(cx) {
+            Ok(()) => true,
+            Err(error) if error.starts_with("Encrypted") || error.starts_with("Signed") => {
+                self.save_document_as_dialog(cx);
+                false
+            }
+            Err(error) => {
+                self.show_error(error, cx);
+                false
+            }
+        }
+    }
+
     fn save_document_as_dialog(&mut self, cx: &mut Context<Self>) {
         let Some(path) = self.path.clone() else {
             self.show_error("No document to save", cx);
