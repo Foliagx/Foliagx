@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="780" height="360" viewBox="0 0 780 360" role="img" aria-label="Median page render time in ms (lower is better)">
+<style>text{font-family:"Segoe UI",Helvetica,Arial,sans-serif;fill:#333}.axis{stroke:#c9c9c9;stroke-width:1}.grid{stroke:#e6e6e6;stroke-width:1}.title{font-size:15px;font-weight:600}.label{font-size:12px}.small{font-size:11px;fill:#666}.value{font-size:11px;font-weight:600}</style>
+<rect width="780" height="360" fill="#ffffff"/>
+<text class="title" x="74" y="28">Median page render time in ms (lower is better)</text>
+<line class="grid" x1="74" y1="286.0" x2="756" y2="286.0"/>
+<text class="small" x="66" y="290.0" text-anchor="end">0.0</text>
+<line class="grid" x1="74" y1="240.0" x2="756" y2="240.0"/>
+<text class="small" x="66" y="244.0" text-anchor="end">40</text>
+<line class="grid" x1="74" y1="194.0" x2="756" y2="194.0"/>
+<text class="small" x="66" y="198.0" text-anchor="end">80</text>
+<line class="grid" x1="74" y1="148.0" x2="756" y2="148.0"/>
+<text class="small" x="66" y="152.0" text-anchor="end">120</text>
+<line class="grid" x1="74" y1="102.0" x2="756" y2="102.0"/>
+<text class="small" x="66" y="106.0" text-anchor="end">160</text>
+<line class="grid" x1="74" y1="56.0" x2="756" y2="56.0"/>
+<text class="small" x="66" y="60.0" text-anchor="end">200</text>
+<line class="axis" x1="74" y1="286" x2="756" y2="286"/>
+<line class="axis" x1="74" y1="56" x2="74" y2="286"/>
+<rect x="139.7" y="282.3" width="44.0" height="3.7" rx="3" fill="#3b6ea5"/>
+<text class="value" x="161.7" y="276.3" text-anchor="middle">3.20</text>
+<rect x="191.7" y="274.6" width="44.0" height="11.4" rx="3" fill="#c4703a"/>
+<text class="value" x="213.7" y="268.6" text-anchor="middle">9.87</text>
+<text class="label" x="187.7" y="306.0" text-anchor="middle">BoostedTree</text>
+<text class="small" x="187.7" y="322.0" text-anchor="middle">41 pages, 1.4 MB</text>
+<rect x="367.0" y="281.5" width="44.0" height="4.5" rx="3" fill="#3b6ea5"/>
+<text class="value" x="389.0" y="275.5" text-anchor="middle">3.91</text>
+<rect x="419.0" y="265.4" width="44.0" height="20.6" rx="3" fill="#c4703a"/>
+<text class="value" x="441.0" y="259.4" text-anchor="middle">17.90</text>
+<text class="label" x="415.0" y="306.0" text-anchor="middle">Bishop</text>
+<text class="small" x="415.0" y="322.0" text-anchor="middle">703 pages, 9.8 MB</text>
+<rect x="594.3" y="275.8" width="44.0" height="10.2" rx="3" fill="#3b6ea5"/>
+<text class="value" x="616.3" y="269.8" text-anchor="middle">8.84</text>
+<rect x="646.3" y="114.8" width="44.0" height="171.2" rx="3" fill="#c4703a"/>
+<text class="value" x="668.3" y="108.8" text-anchor="middle">148.88</text>
+<text class="label" x="642.3" y="306.0" text-anchor="middle">MongoDB</text>
+<text class="small" x="642.3" y="322.0" text-anchor="middle">414 pages, 83.2 MB</text>
+<rect x="566" y="14" width="12" height="12" rx="2" fill="#3b6ea5"/>
+<text class="label" x="584" y="24">Swiftleaf</text>
+<rect x="661" y="14" width="12" height="12" rx="2" fill="#c4703a"/>
+<text class="label" x="679" y="24">pdf.js</text>
+</svg>
