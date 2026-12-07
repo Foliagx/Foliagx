@@ -1,5 +1,7 @@
+mod action_handlers;
 mod annotation;
 mod annotation_commands;
+mod annotation_toolbar;
 mod buttons;
 mod commands;
 mod controls;
@@ -8,13 +10,16 @@ pub(crate) mod extensions;
 pub mod icons;
 mod info;
 mod menu;
+mod overlays;
 mod page_cache;
 mod page_view;
 mod plugin;
 mod progress;
 mod root;
 pub(crate) mod settings;
+mod settings_rows;
 mod sidebar;
 mod text_field;
+mod top_bar;
 
 pub use root::Root;
