@@ -12,6 +12,10 @@
   <a href="https://github.com/PotatoZhou/swiftleaf/pulls"><img src="https://img.shields.io/badge/PRs-welcome-brightgreen.svg" alt="PRs Welcome"></a>
 </p>
 
+<p align="center">
+  <img src="docs/screenshot.png" alt="Swiftleaf reading a PDF" width="960">
+</p>
+
 ## Features
 
 - Native GPUI window, no browser kernel
