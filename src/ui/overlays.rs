@@ -5,18 +5,15 @@ use super::{
 };
 use crate::{actions::*, theme::Palette};
 use gpui::{
-    Context, CursorStyle, InteractiveElement, IntoElement, MouseButton, ParentElement,
-    StatefulInteractiveElement, Styled, div, px, svg,
+    Animation, AnimationExt, AnyElement, Context, CursorStyle, InteractiveElement, IntoElement,
+    MouseButton, ParentElement, StatefulInteractiveElement, Styled, div, ease_out_quint, px, svg,
 };
 use std::path::PathBuf;
+use std::time::Duration;
 impl Root {
-    pub(super) fn search_popover(
-        &self,
-        cx: &mut Context<Self>,
-        palette: Palette,
-    ) -> impl IntoElement {
+    pub(super) fn search_popover(&self, cx: &mut Context<Self>, palette: Palette) -> AnyElement {
         let weak = cx.weak_entity();
-        div()
+        let popover = div()
             .id("search-popover")
             .absolute()
             .top(px(52.0))
@@ -56,7 +53,18 @@ impl Root {
                 palette,
                 "Next Match",
                 |root, window, cx| root.next_hit(&NextHit, window, cx),
-            ))
+            ));
+        if self.settings.animations {
+            popover
+                .with_animation(
+                    "search-popover",
+                    Animation::new(Duration::from_millis(150)).with_easing(ease_out_quint()),
+                    |el, delta| el.opacity(delta).mt(px((1.0 - delta) * -4.0)),
+                )
+                .into_any_element()
+        } else {
+            popover.into_any_element()
+        }
     }
 
     pub(super) fn empty_state(&self, cx: &mut Context<Self>, palette: Palette) -> impl IntoElement {

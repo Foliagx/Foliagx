@@ -69,8 +69,11 @@ fn metadata_edits_survive_save() {
     let path = std::env::temp_dir().join("swiftleaf_metadata.pdf");
     std::fs::write(&path, sample_pdf()).unwrap();
     let doc = PdfDocument::open(&path, None).unwrap();
-    doc.metadata().lock().unwrap().title = "标题".into();
-    doc.metadata().lock().unwrap().author = "Zhou".into();
+    {
+        let mut metadata = doc.metadata();
+        metadata.title = "标题".into();
+        metadata.author = "Zhou".into();
+    }
     doc.mark_metadata_dirty();
     let bytes = doc.save_with_annotations().unwrap();
     let metadata = super::metadata::read(&bytes);

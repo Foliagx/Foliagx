@@ -186,7 +186,7 @@ impl Root {
             return;
         };
         let changed = {
-            let mut metadata = document.metadata().lock().expect("metadata lock");
+            let mut metadata = document.metadata();
             let field = match key {
                 "title" => Some(&mut metadata.title),
                 "author" => Some(&mut metadata.author),
@@ -212,7 +212,7 @@ impl Root {
         let Some(document) = self.document.clone() else {
             return;
         };
-        let metadata = document.metadata().lock().expect("metadata lock").clone();
+        let metadata = document.metadata().clone();
         drop(document);
         let fields = [
             (&self.info_fields.title, metadata.title.as_str()),

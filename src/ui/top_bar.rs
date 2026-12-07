@@ -310,7 +310,6 @@ impl Root {
     pub(super) fn top_bar(&mut self, cx: &mut Context<Self>, palette: Palette) -> impl IntoElement {
         let weak = cx.weak_entity();
         let has_doc = self.document.is_some();
-        let page_count = self.page_count();
         let file_name = self
             .path
             .as_ref()
@@ -431,7 +430,7 @@ impl Root {
         let page_controls: gpui::AnyElement = if has_doc {
             let indicator: gpui::AnyElement = if self.page_editing {
                 div()
-                    .w(px(52.0))
+                    .w(px(64.0))
                     .h(px(26.0))
                     .overflow_hidden()
                     .key_context("PageField")
@@ -443,7 +442,7 @@ impl Root {
                 let click_root = weak.clone();
                 div()
                     .id("page-indicator")
-                    .w(px(52.0))
+                    .w(px(64.0))
                     .h(px(24.0))
                     .flex()
                     .items_center()
@@ -459,7 +458,7 @@ impl Root {
                     .on_click(move |_, window, app| {
                         let _ = click_root.update(app, |root, cx| root.enter_page_edit(window, cx));
                     })
-                    .child(format!("{} of {}", self.current_page + 1, page_count))
+                    .child(format!("Page {}", self.current_page + 1))
                     .into_any_element()
             };
             div()

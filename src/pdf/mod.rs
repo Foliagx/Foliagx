@@ -14,7 +14,7 @@ use std::panic::AssertUnwindSafe;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, SyncSender};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::thread;
 
 use hayro::hayro_interpret::InterpreterSettings;
@@ -118,6 +118,7 @@ pub struct PdfDocument {
     encrypted: bool,
     annotations: Mutex<annotations::AnnotationStore>,
     metadata: Mutex<metadata::Metadata>,
+    metadata_loaded: AtomicBool,
     metadata_dirty: AtomicBool,
 }
 
@@ -168,7 +169,6 @@ impl PdfDocument {
         } else {
             (data, Vec::new())
         };
-        let metadata = metadata::read(&data);
         let data = Arc::new(PdfBytes(data));
         let (renderer, initialized, focus) = spawn_renderer(data.clone());
         let pages = initialized
@@ -219,7 +219,8 @@ impl PdfDocument {
             annotations: Mutex::new(annotations::AnnotationStore::from_annotations(
                 owned_annotations,
             )),
-            metadata: Mutex::new(metadata),
+            metadata: Mutex::new(metadata::Metadata::default()),
+            metadata_loaded: AtomicBool::new(false),
             metadata_dirty: AtomicBool::new(false),
         })
     }
@@ -244,8 +245,12 @@ impl PdfDocument {
         &self.annotations
     }
 
-    pub fn metadata(&self) -> &Mutex<metadata::Metadata> {
-        &self.metadata
+    pub fn metadata(&self) -> MutexGuard<'_, metadata::Metadata> {
+        let mut metadata = self.metadata.lock().expect("metadata lock");
+        if !self.metadata_loaded.swap(true, Ordering::Relaxed) {
+            *metadata = metadata::read(&self.source.0);
+        }
+        metadata
     }
 
     pub fn mark_metadata_dirty(&self) {
@@ -274,10 +279,7 @@ impl PdfDocument {
         if !self.metadata_dirty.load(Ordering::Relaxed) {
             return Ok(bytes);
         }
-        let metadata = self
-            .metadata
-            .lock()
-            .map_err(|_| "metadata store poisoned".to_string())?;
+        let metadata = self.metadata();
         metadata::write(&bytes, &metadata)
     }
 

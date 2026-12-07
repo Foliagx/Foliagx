@@ -513,21 +513,29 @@ impl Render for Root {
             };
             let annotation_bar: Option<gpui::AnyElement> =
                 if self.annotation.is_active() || self.annotation.selected.is_some() {
-                    Some(
-                        div()
-                            .absolute()
-                            .top(px(8.0))
-                            .left_0()
-                            .right_0()
-                            .flex()
-                            .justify_center()
-                            .child(super::annotation_toolbar::toolbar(
-                                weak.clone(),
-                                &self.annotation,
-                                palette,
-                            ))
-                            .into_any_element(),
-                    )
+                    let bar = div()
+                        .absolute()
+                        .top(px(8.0))
+                        .left_0()
+                        .right_0()
+                        .flex()
+                        .justify_center()
+                        .child(super::annotation_toolbar::toolbar(
+                            weak.clone(),
+                            &self.annotation,
+                            palette,
+                        ));
+                    Some(if self.settings.animations {
+                        bar.with_animation(
+                            "annotation-toolbar",
+                            gpui::Animation::new(Duration::from_millis(150))
+                                .with_easing(gpui::ease_out_quint()),
+                            |el, delta| el.opacity(delta).mt(px((1.0 - delta) * -6.0)),
+                        )
+                        .into_any_element()
+                    } else {
+                        bar.into_any_element()
+                    })
                 } else {
                     None
                 };
@@ -589,11 +597,7 @@ impl Render for Root {
             };
             let info_el: Option<gpui::AnyElement> = if self.show_info && has_doc {
                 let document = self.document.as_ref().expect("document present");
-                let metadata = document
-                    .metadata()
-                    .lock()
-                    .map(|value| value.clone())
-                    .unwrap_or_default();
+                let metadata = document.metadata().clone();
                 Some(info_panel(InfoData {
                     fields: &self.info_fields,
                     metadata: &metadata,
@@ -659,6 +663,28 @@ impl Render for Root {
                 Vec::new()
             })
             .children(if let Some(error) = self.error.clone() {
+                let toast = div()
+                    .px(px(10.0))
+                    .py(px(5.0))
+                    .text_xs()
+                    .text_color(palette.text)
+                    .bg(palette.panel)
+                    .border_1()
+                    .border_color(palette.border)
+                    .rounded(px(4.0))
+                    .child(error);
+                let toast: gpui::AnyElement = if self.settings.animations {
+                    toast
+                        .with_animation(
+                            "error-toast",
+                            gpui::Animation::new(Duration::from_millis(150))
+                                .with_easing(gpui::ease_out_quint()),
+                            |el, delta| el.opacity(delta).mt(px((1.0 - delta) * 4.0)),
+                        )
+                        .into_any_element()
+                } else {
+                    toast.into_any_element()
+                };
                 vec![
                     div()
                         .absolute()
@@ -667,18 +693,7 @@ impl Render for Root {
                         .right(px(0.0))
                         .flex()
                         .justify_center()
-                        .child(
-                            div()
-                                .px(px(10.0))
-                                .py(px(5.0))
-                                .text_xs()
-                                .text_color(palette.text)
-                                .bg(palette.panel)
-                                .border_1()
-                                .border_color(palette.border)
-                                .rounded(px(4.0))
-                                .child(error),
-                        ),
+                        .child(toast),
                 ]
             } else {
                 Vec::new()
