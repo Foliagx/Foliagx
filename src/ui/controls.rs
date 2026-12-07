@@ -5,7 +5,7 @@ use gpui::{
     Anchor, Animation, AnimationExt, AnyElement, AnyView, App, AppContext, Bounds, BoxShadow,
     Context, CursorStyle, InteractiveElement, IntoElement, MouseButton, ParentElement, Pixels,
     Render, SharedString, StatefulInteractiveElement, Styled, WeakEntity, Window, canvas, div,
-    ease_out_quint, hsla, point, px, rgba,
+    ease_out_quint, hsla, point, px,
 };
 
 use std::time::Duration;
@@ -156,11 +156,7 @@ pub fn select_button(
         .rounded(px(4.0))
         .border_1()
         .border_color(if open { palette.accent } else { palette.border })
-        .bg(if open {
-            palette.surface
-        } else {
-            rgba(0x00000000)
-        })
+        .bg(palette.surface)
         .hover(move |style| style.bg(palette.hover_overlay))
         .cursor(CursorStyle::PointingHand)
         .tooltip(move |_, cx| tooltip_view(format!("Choose {value}"), palette, cx))
@@ -218,27 +214,36 @@ pub fn select_menu(
         open,
         palette,
     ));
-    if !open {
-        return container;
+    if open {
+        let callback: SelectHandler = Rc::new(on_select);
+        let entries = options
+            .into_iter()
+            .map(|(value, label)| MenuEntry::item(value, label, None, true, value == selected))
+            .collect();
+        let menu = super::menu::panel(
+            root.clone(),
+            id,
+            entries,
+            Anchor::TopLeft,
+            point(px(0.0), px(30.0)),
+            160.0,
+            palette,
+            animate,
+            move |root, value, window, cx| callback(root, value, window, cx),
+        );
+        container = container.child(menu);
     }
-    let callback: SelectHandler = Rc::new(on_select);
-    let entries = options
-        .into_iter()
-        .map(|(value, label)| MenuEntry::item(value, label, None, true, value == selected))
-        .collect();
-    let menu = super::menu::panel(
-        root.clone(),
-        id,
-        entries,
-        Anchor::TopLeft,
-        point(px(0.0), px(30.0)),
-        160.0,
-        palette,
-        animate,
-        move |root, value, window, cx| callback(root, value, window, cx),
-    );
-    container = container.child(menu);
-    container
+    if animate {
+        container
+            .with_animation(
+                format!("select-{id}-{open}"),
+                Animation::new(Duration::from_millis(140)).with_easing(ease_out_quint()),
+                |el, delta| el.opacity(0.65 + 0.35 * delta),
+            )
+            .into_any_element()
+    } else {
+        container.into_any_element()
+    }
 }
 
 struct TooltipView {

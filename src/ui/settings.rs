@@ -16,6 +16,7 @@ use crate::{
 use super::{
     controls::{BoundsCell, SliderKind, section_shell},
     extensions::{CommandStore, PanelSection, PanelStore},
+    menu::keycaps,
     root::Root,
 };
 
@@ -111,13 +112,7 @@ impl PanelSection for KeybindingsSection {
                             .truncate()
                             .child(name.clone()),
                     )
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(palette.muted)
-                            .font_features(super::root::tabular())
-                            .child(keys.clone()),
-                    ),
+                    .child(keycaps(keys, palette)),
             );
         }
         section.into_any_element()

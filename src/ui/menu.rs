@@ -46,6 +46,30 @@ impl MenuEntry {
     }
 }
 
+pub fn keycaps(shortcut: &str, palette: Palette) -> AnyElement {
+    let mut row = div().flex().flex_none().items_center().gap(px(2.0));
+    for key in shortcut.split_whitespace() {
+        row = row.child(
+            div()
+                .h(px(17.0))
+                .min_w(px(18.0))
+                .px(px(4.0))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(4.0))
+                .bg(palette.surface)
+                .border_1()
+                .border_color(palette.border)
+                .text_xs()
+                .text_color(palette.muted)
+                .font_features(super::root::tabular())
+                .child(key.to_string()),
+        );
+    }
+    row.into_any_element()
+}
+
 type PickHandler = Rc<dyn Fn(&mut Root, &'static str, &mut Window, &mut Context<Root>)>;
 
 #[allow(clippy::too_many_arguments)]
@@ -102,7 +126,7 @@ pub fn panel(
                 } => {
                     let item_root = root.clone();
                     let callback = on_pick.clone();
-                    div()
+                    let item = div()
                         .id(format!("popover-{id}-{label}"))
                         .w_full()
                         .h(px(26.0))
@@ -153,14 +177,20 @@ pub fn panel(
                                 )),
                         )
                         .child(div().flex_1().truncate().child(label))
-                        .children(shortcut.map(|hint| {
-                            div()
-                                .text_xs()
-                                .text_color(palette.muted)
-                                .font_features(super::root::tabular())
-                                .child(hint)
-                        }))
+                        .children(shortcut.map(|hint| keycaps(hint, palette)));
+                    if animate {
+                        item.with_animation(
+                            format!("popover-item-{id}-{label}"),
+                            Animation::new(Duration::from_millis(ANIMATION_MS))
+                                .with_easing(ease_out_quint()),
+                            |el, delta| {
+                                el.opacity(0.25 + 0.75 * delta).ml(px((1.0 - delta) * -4.0))
+                            },
+                        )
                         .into_any_element()
+                    } else {
+                        item.into_any_element()
+                    }
                 }
             }
         }));

@@ -6,9 +6,9 @@ use super::{
 };
 use crate::{actions::*, theme::Palette};
 use gpui::{
-    Anchor, AnimationExt, Context, CursorStyle, InteractiveElement, IntoElement, MouseButton,
-    ParentElement, StatefulInteractiveElement, Styled, Window, WindowControlArea, div, point, px,
-    svg,
+    Anchor, Animation, AnimationExt, AnyElement, Context, CursorStyle, InteractiveElement,
+    IntoElement, MouseButton, ParentElement, StatefulInteractiveElement, Styled, Window,
+    WindowControlArea, div, ease_out_quint, point, px, svg,
 };
 use std::time::Duration;
 impl Root {
@@ -55,16 +55,6 @@ impl Root {
                 Some("Ctrl Shift T"),
                 true,
                 false,
-            ),
-            MenuEntry::Separator,
-            MenuEntry::Section("Appearance"),
-            MenuEntry::item("theme", "Toggle Theme", Some("D"), true, false),
-            MenuEntry::item(
-                "vibrancy",
-                "Transparency",
-                None,
-                true,
-                self.vibrancy.is_translucent(),
             ),
             MenuEntry::Separator,
             MenuEntry::Section("Document"),
@@ -129,8 +119,6 @@ impl Root {
             }
             "rotate" => self.rotate(&Rotate, window, cx),
             "toolbar" => self.set_toolbar_visible(!self.settings.show_toolbar, cx),
-            "theme" => self.toggle_theme(&ToggleTheme, window, cx),
-            "vibrancy" => self.toggle_vibrancy(&ToggleVibrancy, window, cx),
             "info" => self.toggle_info(&ToggleInfo, window, cx),
             "export" => self.export_page(&ExportPage, window, cx),
             "annotate" | "save" | "save-as" => self.annotation_menu_action(id, window, cx),
@@ -143,6 +131,49 @@ impl Root {
             "settings" => self.toggle_settings(window, cx),
             _ => {}
         }
+    }
+
+    pub(super) fn appearance_control(
+        &self,
+        cx: &mut Context<Self>,
+        palette: Palette,
+    ) -> AnyElement {
+        let weak = cx.weak_entity();
+        let theme = icon_button(
+            weak.clone(),
+            "theme",
+            "icons/theme.svg",
+            false,
+            false,
+            palette,
+            "Appearance · Ctrl Alt D",
+            |root, window, cx| root.toggle_theme(&ToggleTheme, window, cx),
+        );
+        let vibrancy = icon_button(
+            weak,
+            "vibrancy",
+            "icons/vibrancy.svg",
+            self.vibrancy.is_translucent(),
+            false,
+            palette,
+            "Transparency",
+            |root, window, cx| root.toggle_vibrancy(&ToggleVibrancy, window, cx),
+        );
+        let row = div().flex().flex_none().items_center().gap(px(2.0));
+        if !self.settings.animations {
+            return row.child(theme).child(vibrancy).into_any_element();
+        }
+        row.child(div().child(theme).with_animation(
+            format!("appearance-theme-{}", self.theme.id()),
+            Animation::new(Duration::from_millis(180)).with_easing(ease_out_quint()),
+            |el, delta| el.opacity(0.5 + 0.5 * delta).mt(px((1.0 - delta) * 3.0)),
+        ))
+        .child(div().child(vibrancy).with_animation(
+            format!("appearance-vibrancy-{}", self.vibrancy.id()),
+            Animation::new(Duration::from_millis(180)).with_easing(ease_out_quint()),
+            |el, delta| el.opacity(0.5 + 0.5 * delta).mt(px((1.0 - delta) * 3.0)),
+        ))
+        .into_any_element()
     }
 
     pub(super) fn toolbar_reveal(
@@ -234,6 +265,7 @@ impl Root {
                     .text_color(palette.text)
                     .child(file_name),
             )
+            .child(self.appearance_control(cx, palette))
             .child(self.overflow_control(cx, palette))
             .child(separator(palette))
             .child(window_control(
@@ -529,6 +561,7 @@ impl Root {
                 "Search",
                 |root, window, cx| root.toggle_search(window, cx),
             ))
+            .child(self.appearance_control(cx, palette))
             .child(self.overflow_control(cx, palette))
             .child(separator(palette))
             .child(window_control(
