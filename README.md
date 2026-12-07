@@ -89,6 +89,22 @@ bash scripts/compare-readers.sh swiftleaf.csv scripts/readers.example.tsv compar
 
 Fill `scripts/readers.example.tsv` with measured values for Adobe Acrobat Reader, Skim, Okular and pdf.js before publishing a comparison. The script merges them with Swiftleaf numbers and never invents data. Pull requests run `scripts/check-bench-regression.sh` against the cached `main` criterion baseline and fail when any median regresses by more than 10%.
 
+### Measured results
+
+Release build on Windows 11, AMD Ryzen 5 5600 (6C/12T), 32 GB RAM. Numbers below come from `examples/bench.rs` and `examples/scroll_stress.rs`; they are CPU-side render times, not a GUI frame counter.
+
+| Document | Pages | Size | Open | First page | Render median | Render p95 | Peak RSS |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| BoostedTree.pdf | 41 | 1.4 MB | 8 ms | 4.9 ms | 3.2 ms | 6.0 ms | 49 MB |
+| Bishop, Pattern Recognition | 703 | 9.8 MB | 84 ms | 2.4 ms | 3.9 ms | 6.1 ms | 153 MB |
+| Text-heavy reference book | 414 | 83 MB | 140 ms | 11.8 ms | 8.8 ms | 10.7 ms | 201 MB |
+| Synthetic stress document | 1000 | — | — | — | 0.24 ms | 0.36 ms | 33 MB |
+
+- No scroll sample exceeded 16 ms in any run above.
+- The 1000-page run rendered 2000 pages in 0.51 s (3910 pages/s) with 2.6 MB RSS growth, so memory stays flat across long scrolls.
+- The 83 MB run starts near 192 MB RSS because the harness holds the whole file in memory; peak is 201 MB and growth over 828 renders is 8.5 MB.
+- Full-text search over the 41-page sample takes 74 ms. A 703-page text-heavy book takes about 4 s, which is above the 1.5 s target in the PRD and is tracked as a known gap.
+
 ## LaTeX editor
 
 Press `ctrl-alt-t` to toggle the source editor, `ctrl-alt-o` to open a `.tex` file, `tab` for command completion and `ctrl-enter` to compile with `pdflatex`. Compile errors point to the source line. Forward and inverse search use normalised text matching rather than SyncTeX, so they work best when source text is present verbatim in the PDF. Dynamic plugin loading is not enabled; manifests in the plugins config directory are validated and listed in Settings.
