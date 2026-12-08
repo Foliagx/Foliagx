@@ -17,7 +17,7 @@ use crate::{
 
 use super::{
     buttons::text_button,
-    controls::{BoundsCell, CARD_PADDING, SliderKind, section_shell},
+    controls::{BoundsCell, CARD_PADDING, SliderKind, row_divider, section_shell},
     extensions::{CommandStore, PanelSection, PanelStore},
     menu::keycaps,
     root::Root,
@@ -99,7 +99,10 @@ impl PanelSection for KeybindingsSection {
 
     fn render(&self, palette: Palette) -> AnyElement {
         let mut section = section_shell(self.title(), palette);
-        for (name, keys) in &self.rows {
+        for (index, (name, keys)) in self.rows.iter().enumerate() {
+            if index > 0 {
+                section = section.child(row_divider(palette));
+            }
             section = section.child(
                 div()
                     .flex()
@@ -109,8 +112,6 @@ impl PanelSection for KeybindingsSection {
                     .mx(px(-CARD_PADDING))
                     .px(px(CARD_PADDING))
                     .py(px(8.0))
-                    .border_b_1()
-                    .border_color(palette.border)
                     .child(
                         div()
                             .text_sm()

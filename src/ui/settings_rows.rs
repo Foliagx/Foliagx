@@ -1,8 +1,8 @@
 use super::{
     buttons::text_button,
     controls::{
-        BoundsCell, CARD_PADDING, SliderKind, option_row, section_shell, select_menu, slider,
-        slider_value_label, switch_row,
+        BoundsCell, CARD_PADDING, SliderKind, option_row, row_divider, section_shell,
+        select_menu, slider, slider_value_label, switch_row,
     },
     extensions::ThemeRegistry,
     root::Root,
@@ -62,7 +62,10 @@ impl Root {
                 content.child(wrapper)
             } else {
                 let mut card = section_shell(category.label(), palette);
-                for row in rows {
+                for (index, row) in rows.into_iter().enumerate() {
+                    if index > 0 {
+                        card = card.child(row_divider(palette));
+                    }
                     card = card.child(row);
                 }
                 content.child(card)
@@ -601,8 +604,7 @@ impl Root {
                             .mx(px(-CARD_PADDING))
                             .px(px(CARD_PADDING))
                             .py(px(8.0))
-                            .border_b_1()
-                            .border_color(palette.border)
+
                             .flex()
                             .flex_col()
                             .gap(px(4.0))

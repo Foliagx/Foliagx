@@ -57,6 +57,12 @@ pub fn section_shell(title: &'static str, palette: Palette) -> gpui::Stateful<gp
         )
 }
 
+/// Divider drawn between rows of a settings card. Rows themselves carry no
+/// border, so the last row never ends the card with a stray line.
+pub fn row_divider(palette: Palette) -> AnyElement {
+    div().h(px(1.0)).bg(palette.border).into_any_element()
+}
+
 pub fn option_row(
     label: &'static str,
     description: &'static str,
@@ -73,8 +79,6 @@ pub fn option_row(
         .mx(px(-CARD_PADDING))
         .px(px(CARD_PADDING))
         .py(px(8.0))
-        .border_b_1()
-        .border_color(palette.border)
         .child(
             div()
                 .flex()
