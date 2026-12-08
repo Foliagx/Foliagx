@@ -130,7 +130,10 @@ pub fn render_sidebar(data: &SidebarData, tab: SidebarTab) -> impl IntoElement {
                 .items_center()
                 .gap(px(4.0))
                 .h(px(36.0))
-                .px(px(8.0))
+                // Aligned with the toolbar's sidebar toggle above: both
+                // buttons are 28px wide and inset 12px, so the icons sit on
+                // the same vertical axis.
+                .px(px(12.0))
                 .border_b_1()
                 .border_color(palette.border)
                 .child(tab_button(
