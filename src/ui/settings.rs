@@ -1,7 +1,9 @@
-use std::process::Command;
 use std::time::Duration;
 
-use gpui::{AnyElement, Context, IntoElement, ParentElement, SharedString, Styled, div, px};
+use gpui::{
+    AnimationExt, AnyElement, Context, InteractiveElement, IntoElement, MouseButton, ParentElement,
+    SharedString, StatefulInteractiveElement, Styled, div, hsla, px,
+};
 
 use crate::{
     actions::CloseSettings,
@@ -14,6 +16,7 @@ use crate::{
 };
 
 use super::{
+    buttons::text_button,
     controls::{BoundsCell, SliderKind, section_shell},
     extensions::{CommandStore, PanelSection, PanelStore},
     menu::keycaps,
@@ -30,6 +33,7 @@ font_size: 12 - 18\n\
 progress_bar: true | false\n\
 animations: true | false\n\
 thumbnail_width: 160 - 320\n\
+info_width: 220 - 520\n\
 restore_last_document: true | false\n\
 last_document: path";
 
@@ -236,8 +240,18 @@ impl Root {
         }
     }
 
+    pub(crate) fn toggle_settings_action(
+        &mut self,
+        _: &crate::actions::ToggleSettings,
+        window: &mut gpui::Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.toggle_settings(window, cx);
+    }
+
     pub(crate) fn open_settings(&mut self, window: &mut gpui::Window, cx: &mut Context<Self>) {
         self.show_settings = true;
+        self.settings_closing = false;
         let focus = self.settings_focus.clone();
         window.focus(&focus, cx);
         cx.notify();
@@ -253,6 +267,23 @@ impl Root {
         self.slider_drag = None;
         self.open_menu = None;
         window.focus(&self.focus.clone(), cx);
+        // Keep the overlay mounted for its exit animation.
+        if self.settings.animations && !self.settings_closing {
+            self.settings_closing = true;
+            let weak = cx.weak_entity();
+            cx.spawn(async move |_, cx| {
+                cx.background_executor()
+                    .timer(Duration::from_millis(140))
+                    .await;
+                let _ = weak.update(cx, |root, cx| {
+                    root.settings_closing = false;
+                    cx.notify();
+                });
+            })
+            .detach();
+        } else {
+            self.settings_closing = false;
+        }
         cx.notify();
     }
 
@@ -270,8 +301,12 @@ impl Root {
         if let Ok(next) = serde_json::from_str::<Settings>(&text) {
             let appearance_changed = next.vibrancy != self.settings.vibrancy;
             self.settings = next;
+            self.toolbar_pinned_frame = self.settings.show_toolbar;
+            self.toolbar_reveal_progress = if self.settings.show_toolbar { 1.0 } else { 0.0 };
             self.theme = Theme::from_id(&self.settings.theme).unwrap_or(self.theme);
             self.vibrancy = Vibrancy::from_id(&self.settings.vibrancy).unwrap_or(self.vibrancy);
+            self.appearance = self.settings.appearance();
+            self.filter_appearance = self.appearance;
             if appearance_changed {
                 self.pending_background_apply = true;
             }
@@ -301,6 +336,9 @@ impl Root {
         let width = bounds.size.width.as_f32().max(1.0);
         let fraction = ((x.as_f32() - bounds.origin.x.as_f32()) / width).clamp(0.0, 1.0);
         match kind {
+            SliderKind::Appearance => {
+                self.set_appearance(fraction, cx);
+            }
             SliderKind::Opacity => {
                 let value = MIN_VIBRANCY_OPACITY + fraction * (1.0 - MIN_VIBRANCY_OPACITY);
                 self.set_vibrancy_opacity(value, cx);
@@ -313,34 +351,11 @@ impl Root {
         }
     }
 
-    pub(crate) fn slider_drag_end(&mut self) {
-        self.slider_drag = None;
-    }
-
-    pub(crate) fn open_settings_json(&mut self, cx: &mut Context<Self>) {
-        let path = config_dir().join("settings.json");
-        let result = std::thread::spawn(move || {
-            #[cfg(target_os = "windows")]
-            {
-                Command::new("cmd")
-                    .args(["/c", "start", ""])
-                    .arg(&path)
-                    .status()
-                    .map(|_| ())
-            }
-            #[cfg(target_os = "macos")]
-            {
-                Command::new("open").arg(&path).status().map(|_| ())
-            }
-            #[cfg(not(any(target_os = "windows", target_os = "macos")))]
-            {
-                Command::new("xdg-open").arg(&path).status().map(|_| ())
-            }
-        })
-        .join();
-        match result {
-            Ok(Ok(())) => {}
-            _ => self.show_error("Could not open settings.json", cx),
+    pub(crate) fn slider_drag_end(&mut self, cx: &mut Context<Self>) {
+        if self.slider_drag.take().is_some() {
+            self.filter_appearance = self.appearance;
+            self.save_settings();
+            cx.notify();
         }
     }
 
@@ -348,7 +363,9 @@ impl Root {
         let next = opacity.clamp(MIN_VIBRANCY_OPACITY, 1.0);
         if (next - self.settings.vibrancy_opacity).abs() > 0.005 {
             self.settings.vibrancy_opacity = next;
-            self.save_settings();
+            if self.slider_drag.is_none() {
+                self.save_settings();
+            }
             self.refresh_palette(cx);
         }
     }
@@ -357,7 +374,9 @@ impl Root {
         let next = width.clamp(MIN_THUMBNAIL_WIDTH, MAX_THUMBNAIL_WIDTH);
         if (next - self.settings.thumbnail_width).abs() > 0.01 {
             self.settings.thumbnail_width = next;
-            self.save_settings();
+            if self.slider_drag.is_none() {
+                self.save_settings();
+            }
             cx.notify();
         }
     }
@@ -377,6 +396,249 @@ impl Root {
         }
     }
 
+    /// Continuous PDF content filter drag (0.0 = original, 1.0 = inverted).
+    /// Only the rendered pages change — the app chrome keeps its theme.
+    pub(crate) fn set_appearance(&mut self, t: f32, cx: &mut Context<Self>) {
+        self.apply_appearance(t, true, cx);
+    }
+
+    /// `sync_field`: rewrite the percent entry (dragging the bar). While the
+    /// user is typing, the text must never be rewritten or the caret reset.
+    pub(crate) fn apply_appearance(&mut self, t: f32, sync_field: bool, cx: &mut Context<Self>) {
+        let next = t.clamp(0.0, 1.0);
+        if (next - self.appearance).abs() > 0.002 {
+            self.appearance = next;
+            self.settings.appearance = Some(next);
+            if self.slider_drag.is_none() {
+                self.filter_appearance = next;
+                self.save_settings();
+            }
+            if sync_field {
+                self.sync_appearance_field(cx);
+            }
+            cx.notify();
+        }
+    }
+
+    /// Keep the percent entry next to the appearance bar in step with drags.
+    pub(crate) fn sync_appearance_field(&mut self, cx: &mut Context<Self>) {
+        let text = format!("{}%", (self.appearance * 100.0).round());
+        self.appearance_field.update(cx, |field, cx| {
+            if field.text() != text {
+                field.set_text(text, cx);
+            }
+        });
+    }
+
+    /// Percent typed into the appearance bar entry ("50", "50%", "50 %").
+    pub(crate) fn on_appearance_text_changed(&mut self, text: &str, cx: &mut Context<Self>) {
+        let cleaned = text.trim().trim_end_matches('%').trim();
+        if let Ok(value) = cleaned.parse::<f32>() {
+            self.apply_appearance(value / 100.0, false, cx);
+        }
+    }
+
+    pub(crate) fn open_json_editor(&mut self, cx: &mut Context<Self>) {
+        let text = self.settings.serialize();
+        self.json_field
+            .update(cx, |field, cx| field.set_text(text, cx));
+        self.show_json = true;
+        self.json_closing = false;
+        self.show_settings = false;
+        self.open_menu = None;
+        cx.notify();
+    }
+
+    pub(crate) fn close_json_editor(
+        &mut self,
+        _: &crate::actions::CloseSettings,
+        window: &mut gpui::Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.show_json = false;
+        window.focus(&self.focus.clone(), cx);
+        if self.settings.animations && !self.json_closing {
+            self.json_closing = true;
+            let weak = cx.weak_entity();
+            cx.spawn(async move |_, cx| {
+                cx.background_executor()
+                    .timer(Duration::from_millis(140))
+                    .await;
+                let _ = weak.update(cx, |root, cx| {
+                    root.json_closing = false;
+                    cx.notify();
+                });
+            })
+            .detach();
+        } else {
+            self.json_closing = false;
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn apply_json_editor(&mut self, window: &mut gpui::Window, cx: &mut Context<Self>) {
+        let text = self.json_field.read(cx).text().to_string();
+        if let Ok(next) = serde_json::from_str::<Settings>(&text) {
+            let appearance_changed = next.vibrancy != self.settings.vibrancy;
+            self.settings = next;
+            self.toolbar_pinned_frame = self.settings.show_toolbar;
+            self.toolbar_reveal_progress = if self.settings.show_toolbar { 1.0 } else { 0.0 };
+            self.theme = Theme::from_id(&self.settings.theme).unwrap_or(self.theme);
+            self.vibrancy = Vibrancy::from_id(&self.settings.vibrancy).unwrap_or(self.vibrancy);
+            self.appearance = self.settings.appearance();
+            self.filter_appearance = self.appearance;
+            self.last_settings_json = self.settings.serialize();
+            self.settings.save();
+            if appearance_changed {
+                self.pending_background_apply = true;
+            }
+            self.refresh_palette(cx);
+            self.close_json_editor(&crate::actions::CloseSettings, window, cx);
+        } else {
+            self.show_error("settings.json is not valid JSON", cx);
+        }
+    }
+
+    /// Solid (never transparent) floating editor for settings.json. Runs in
+    /// app so no external program has to be launched.
+    pub(crate) fn json_overlay(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+        let palette = self.palette;
+        let animate = self.settings.animations && !self.json_closing;
+        let closing = self.json_closing;
+        let field = self.json_field.clone();
+        let focus_field = self.json_field.clone();
+        let close_root = cx.weak_entity();
+        let apply_root = cx.weak_entity();
+        let backdrop_root = cx.weak_entity();
+
+        // The editor panel must be readable at all times: force full opacity
+        // even when the rest of the window uses frosted translucency.
+        let solid = palette.opaque_panel();
+        let panel = div()
+            .id("json-editor-panel")
+            .key_context("Settings")
+            .on_action(
+                cx.listener(|root, _: &crate::actions::CloseSettings, window, cx| {
+                    root.close_json_editor(&crate::actions::CloseSettings, window, cx)
+                }),
+            )
+            .w(px(720.0))
+            .h(px(560.0))
+            .p(px(16.0))
+            .flex()
+            .flex_col()
+            .gap(px(10.0))
+            .bg(solid)
+            .border_1()
+            .border_color(palette.border)
+            .rounded(px(12.0))
+            .shadow(vec![gpui::BoxShadow {
+                color: hsla(0.0, 0.0, 0.0, 0.3),
+                offset: gpui::point(px(0.0), px(16.0)),
+                blur_radius: px(40.0),
+                spread_radius: px(0.0),
+            }])
+            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                cx.stop_propagation();
+                let focus = focus_field.read(cx).focus_handle().clone();
+                window.focus(&focus, cx);
+            })
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .text_color(palette.text)
+                            .child("settings.json"),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(palette.muted)
+                            .child("Edits apply on Apply"),
+                    ),
+            )
+            .child(
+                div()
+                    .id("json-editor-scroll")
+                    .flex_1()
+                    .min_h(px(0.0))
+                    .overflow_scroll()
+                    .child(field),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_end()
+                    .gap(px(6.0))
+                    .child(text_button(
+                        apply_root,
+                        "apply-settings-json",
+                        "Apply",
+                        false,
+                        palette,
+                        "Apply and save settings.json",
+                        |root, window, cx| root.apply_json_editor(window, cx),
+                    ))
+                    .child(text_button(
+                        close_root,
+                        "close-settings-json",
+                        "Close",
+                        false,
+                        palette,
+                        "Close without applying",
+                        |root, window, cx| {
+                            root.close_json_editor(&crate::actions::CloseSettings, window, cx)
+                        },
+                    )),
+            );
+        let panel: AnyElement = if animate {
+            panel
+                .with_animation(
+                    "json-editor-appear",
+                    gpui::Animation::new(Duration::from_millis(160))
+                        .with_easing(gpui::ease_out_quint()),
+                    |el, delta| el.mt(px((1.0 - delta) * 6.0)),
+                )
+                .into_any_element()
+        } else {
+            panel.into_any_element()
+        };
+
+        let overlay = div()
+            .id("json-editor-backdrop")
+            .absolute()
+            .inset_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(hsla(0.0, 0.0, 0.0, 0.45))
+            .occlude()
+            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                let _ = backdrop_root.update(cx, |root, cx| {
+                    root.close_json_editor(&crate::actions::CloseSettings, window, cx)
+                });
+            })
+            .child(panel);
+        if closing {
+            overlay
+                .with_animation(
+                    "json-editor-exit",
+                    gpui::Animation::new(Duration::from_millis(140))
+                        .with_easing(gpui::ease_out_quint()),
+                    |el, delta| el.mt(px(delta * 6.0)),
+                )
+                .into_any_element()
+        } else {
+            overlay.into_any_element()
+        }
+    }
+
     pub(crate) fn set_vibrancy_id(
         &mut self,
         id: &'static str,
@@ -388,6 +650,7 @@ impl Root {
             self.settings.vibrancy = id.to_string();
             self.save_settings();
             window.set_background_appearance(vibrancy.into());
+            crate::apply_window_frame(window, vibrancy);
             self.refresh_palette(cx);
         }
     }
