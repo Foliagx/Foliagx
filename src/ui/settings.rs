@@ -17,7 +17,7 @@ use crate::{
 
 use super::{
     buttons::text_button,
-    controls::{BoundsCell, SliderKind, section_shell},
+    controls::{BoundsCell, CARD_PADDING, SliderKind, section_shell},
     extensions::{CommandStore, PanelSection, PanelStore},
     menu::keycaps,
     root::Root,
@@ -106,6 +106,8 @@ impl PanelSection for KeybindingsSection {
                     .items_center()
                     .justify_between()
                     .gap(px(12.0))
+                    .mx(px(-CARD_PADDING))
+                    .px(px(CARD_PADDING))
                     .py(px(8.0))
                     .border_b_1()
                     .border_color(palette.border)

@@ -1,8 +1,8 @@
 use super::{
     buttons::text_button,
     controls::{
-        BoundsCell, SliderKind, option_row, section_shell, select_menu, slider, slider_value_label,
-        switch_row,
+        BoundsCell, CARD_PADDING, SliderKind, option_row, section_shell, select_menu, slider,
+        slider_value_label, switch_row,
     },
     extensions::ThemeRegistry,
     root::Root,
@@ -598,6 +598,8 @@ impl Root {
                     rows.push(
                         div()
                             .w_full()
+                            .mx(px(-CARD_PADDING))
+                            .px(px(CARD_PADDING))
                             .py(px(8.0))
                             .border_b_1()
                             .border_color(palette.border)

@@ -27,8 +27,13 @@ fn animation() -> Animation {
     Animation::new(Duration::from_millis(ANIMATION_MS)).with_easing(ease_out_quint())
 }
 
+/// Inner padding of a settings card. Rows counter it with a matching
+/// negative margin so their hover highlight bleeds to the card edges while
+/// the text keeps a clear gap from the highlight's edge.
+pub(crate) const CARD_PADDING: f32 = 14.0;
+
 /// A macOS System Settings style group: a rounded surface card with inner
-/// padding, its muted title inside the card. Rows appended by callers stay
+/// padding, its muted title inside the card. Rows appended by callers keep
 /// clear of the card edges instead of touching the border.
 pub fn section_shell(title: &'static str, palette: Palette) -> gpui::Stateful<gpui::Div> {
     div()
@@ -40,7 +45,8 @@ pub fn section_shell(title: &'static str, palette: Palette) -> gpui::Stateful<gp
         .border_1()
         .border_color(palette.border)
         .rounded(px(10.0))
-        .px(px(14.0))
+        .overflow_hidden()
+        .px(px(CARD_PADDING))
         .py(px(10.0))
         .child(
             div()
@@ -64,6 +70,8 @@ pub fn option_row(
         .items_center()
         .justify_between()
         .gap(px(16.0))
+        .mx(px(-CARD_PADDING))
+        .px(px(CARD_PADDING))
         .py(px(8.0))
         .border_b_1()
         .border_color(palette.border)
