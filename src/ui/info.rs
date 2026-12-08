@@ -1,12 +1,14 @@
 use std::time::Duration;
 
 use gpui::{
-    Animation, AnimationExt, AnyElement, AppContext, Context, Entity, IntoElement, ParentElement,
-    SharedString, Styled, WeakEntity, Window, div, ease_out_quint, px,
+    Animation, AnimationExt, AnyElement, AppContext, Context, CursorStyle, Entity,
+    InteractiveElement, IntoElement, MouseButton, ParentElement, SharedString, Styled, WeakEntity,
+    Window, div, ease_out_quint, px,
 };
 use swiftleaf::pdf::metadata::Metadata;
 
 use crate::actions::ToggleInfo;
+use crate::settings::{MAX_INFO_WIDTH, MIN_INFO_WIDTH};
 use crate::theme::Palette;
 
 use super::root::Root;
@@ -43,6 +45,7 @@ impl InfoFields {
 }
 
 pub struct InfoData<'a> {
+    pub root: WeakEntity<Root>,
     pub fields: &'a InfoFields,
     pub metadata: &'a Metadata,
     pub page_count: usize,
@@ -55,6 +58,7 @@ pub struct InfoData<'a> {
 
 pub fn panel(data: InfoData<'_>) -> AnyElement {
     let InfoData {
+        root,
         fields,
         metadata,
         page_count,
@@ -120,12 +124,29 @@ pub fn panel(data: InfoData<'_>) -> AnyElement {
     } else {
         content.into_any_element()
     };
+    let drag_root = root.clone();
+    let handle = div()
+        .id("info-resize")
+        .absolute()
+        .left(px(0.0))
+        .top(px(0.0))
+        .bottom(px(0.0))
+        .w(px(5.0))
+        .occlude()
+        .cursor(CursorStyle::ResizeLeftRight)
+        .on_mouse_down(MouseButton::Left, move |event, _, cx| {
+            let _ = drag_root.update(cx, |root, cx| {
+                root.begin_info_drag(event.position.x.as_f32(), cx);
+            });
+        });
     div()
+        .relative()
         .flex_none()
         .w(px(width))
         .h_full()
         .overflow_hidden()
         .child(content)
+        .child(handle)
         .into_any_element()
 }
 
@@ -173,7 +194,33 @@ fn fact_row(label: &'static str, value: &str, palette: Palette) -> AnyElement {
 impl Root {
     pub fn toggle_info(&mut self, _: &ToggleInfo, _window: &mut Window, cx: &mut Context<Self>) {
         self.show_info = !self.show_info;
+        if self.show_info {
+            self.sync_info_fields(cx);
+        }
         cx.notify();
+    }
+
+    pub(crate) fn begin_info_drag(&mut self, x: f32, cx: &mut Context<Self>) {
+        self.info_drag = Some((x, self.settings.info_width()));
+        cx.notify();
+    }
+
+    pub(crate) fn info_drag_move(&mut self, x: gpui::Pixels, cx: &mut Context<Self>) {
+        let Some((start_x, start_width)) = self.info_drag else {
+            return;
+        };
+        let next = (start_width - (x.as_f32() - start_x)).clamp(MIN_INFO_WIDTH, MAX_INFO_WIDTH);
+        if (next - self.settings.info_width).abs() > 0.01 {
+            self.settings.info_width = next;
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn info_drag_end(&mut self, cx: &mut Context<Self>) {
+        if self.info_drag.take().is_some() {
+            self.save_settings();
+            cx.notify();
+        }
     }
 
     pub(crate) fn on_info_changed(

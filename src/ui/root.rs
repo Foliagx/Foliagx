@@ -7,10 +7,10 @@ use std::{
 };
 
 use gpui::{
-    AnimationExt, App, AppContext, Context, ExternalPaths, FocusHandle, Focusable, FontFeatures,
-    InteractiveElement, IntoElement, MouseButton, MouseMoveEvent, MouseUpEvent, ParentElement,
-    Render, ScrollHandle, SharedString, StatefulInteractiveElement, Styled,
-    UniformListScrollHandle, Window, div, px, uniform_list,
+    AnimationExt, App, AppContext, Context, DispatchPhase, ExternalPaths, FocusHandle, Focusable,
+    FontFeatures, InteractiveElement, IntoElement, MouseButton, MouseMoveEvent, MouseUpEvent,
+    ParentElement, Render, ScrollHandle, SharedString, StatefulInteractiveElement, Styled,
+    UniformListScrollHandle, Window, canvas, div, px, uniform_list,
 };
 use swiftleaf::pdf::{PdfDocument, SearchHit};
 
@@ -25,7 +25,7 @@ use super::{
     editor::Editor,
     extensions::{CommandStore, PanelStore, ThemeRegistry, ThemeStore},
     info::{InfoData, InfoFields, panel as info_panel},
-    page_cache::PageCache,
+    page_cache::{PageCache, filter_key},
     page_view::{PageViewData, SelectionRect, render_page_item},
     plugin::PluginStore,
     progress::TrackBounds,
@@ -62,17 +62,34 @@ pub struct Root {
     pub(crate) show_info: bool,
     pub(crate) info_fields: InfoFields,
     pub(crate) toolbar_revealed: bool,
+    /// 0.0 = frame hidden, 1.0 = fully revealed. Drives both the frame row
+    /// height and the window height so the body keeps its size while opening.
+    pub(crate) toolbar_reveal_progress: f32,
+    /// Whether the frame renders as the full pinned toolbar. Stays true while
+    /// a hide transition plays so the full bar collapses smoothly.
+    pub(crate) toolbar_pinned_frame: bool,
+    pub(crate) toolbar_anim_generation: u64,
     pub(crate) editor_visible: bool,
     pub(crate) editor: gpui::Entity<super::editor::Editor>,
     pub(crate) settings_focus: FocusHandle,
     pub(crate) settings_search: gpui::Entity<TextField>,
     pub(crate) settings_category: super::settings::SettingsCategory,
     pub(crate) slider_drag: Option<(super::controls::SliderKind, super::controls::BoundsCell)>,
+    pub(crate) appearance_field: gpui::Entity<TextField>,
+    pub(crate) json_field: gpui::Entity<TextField>,
+    pub(crate) show_json: bool,
     pub(crate) open_menu: Option<&'static str>,
     pub(crate) pending_background_apply: bool,
     pub(crate) last_settings_json: String,
     pub(crate) page_editing: bool,
     pub(crate) theme: Theme,
+    /// Continuous light-to-dark position (0.0-1.0) driving the top-bar
+    /// appearance bar. Contrast stays a discrete registry theme.
+    pub(crate) appearance: f32,
+    /// Appearance value the page cache filters with. It lags behind the
+    /// slider while dragging so pages re-render once on release instead of
+    /// on every pointer tick.
+    pub(crate) filter_appearance: f32,
     pub(crate) vibrancy: Vibrancy,
     pub(crate) palette: Palette,
     pub(crate) settings: Settings,
@@ -85,6 +102,7 @@ pub struct Root {
     pub(crate) sidebar_tab: SidebarTab,
     pub(crate) current_page: usize,
     pub(crate) prefetch_epoch: u64,
+    pub(crate) open_epoch: u64,
     pub(crate) error: Option<SharedString>,
     pub(crate) error_epoch: u64,
     pub(crate) cache: Arc<Mutex<PageCache>>,
@@ -106,6 +124,11 @@ pub struct Root {
     pub(crate) track_bounds: TrackBounds,
     pub(crate) scrollbar_drag: bool,
     pub(crate) scrollbar_hover: Option<f32>,
+    /// Active info-panel edge resize: (pointer x at drag start, width then).
+    pub(crate) info_drag: Option<(f32, f32)>,
+    /// Overlay stays mounted for its exit animation after the close action.
+    pub(crate) settings_closing: bool,
+    pub(crate) json_closing: bool,
 }
 
 impl Root {
@@ -113,6 +136,7 @@ impl Root {
         let settings = Settings::load();
         let theme = Theme::from_id(&settings.theme).unwrap_or_default();
         let vibrancy = Vibrancy::from_id(&settings.vibrancy).unwrap_or_default();
+        let appearance = settings.appearance();
         let themes = super::extensions::ThemeStore::with_builtins();
         let palette = themes
             .palette_for(&settings.theme, vibrancy, settings.vibrancy_opacity())
@@ -181,6 +205,23 @@ impl Root {
                 let _ = settings_search_weak.update(app, |_, cx| cx.notify());
             })
         });
+        let appearance_field = {
+            let weak = weak.clone();
+            cx.new(|cx| {
+                TextField::new(cx, palette, move |text, app| {
+                    let _ = weak.update(app, |root, cx| root.on_appearance_text_changed(text, cx));
+                })
+                .placeholder("0-100")
+                // The wrapping entry already draws one border; the field
+                // itself must not draw a second rectangle around it.
+                .borderless()
+            })
+        };
+        let json_field = cx.new(|cx| TextField::new(cx, palette, |_, _| {}).multiline());
+        // Seed the percent entry with the loaded appearance value.
+        appearance_field.update(cx, |field, cx| {
+            field.set_text(format!("{}%", (appearance * 100.0).round()), cx);
+        });
         let mut root = Self {
             focus: cx.focus_handle(),
             document: None,
@@ -194,17 +235,26 @@ impl Root {
             show_info: false,
             info_fields,
             toolbar_revealed: false,
+            toolbar_reveal_progress: if settings.show_toolbar { 1.0 } else { 0.0 },
+            toolbar_pinned_frame: settings.show_toolbar,
+            toolbar_anim_generation: 0,
             editor_visible: false,
             editor,
             settings_focus,
             settings_search,
             settings_category: super::settings::SettingsCategory::Appearance,
             slider_drag: None,
+            appearance_field,
+            json_field,
+            show_json: false,
             open_menu: None,
+
             pending_background_apply: false,
             last_settings_json: String::new(),
             page_editing: false,
             theme,
+            appearance,
+            filter_appearance: appearance,
             vibrancy,
             palette,
             settings,
@@ -217,6 +267,7 @@ impl Root {
             sidebar_tab: SidebarTab::Outline,
             current_page: 0,
             prefetch_epoch: 0,
+            open_epoch: 0,
             error: None,
             error_epoch: 0,
             cache: Arc::new(Mutex::new(PageCache::new())),
@@ -238,24 +289,41 @@ impl Root {
             track_bounds: Rc::new(RefCell::new(None)),
             scrollbar_drag: false,
             scrollbar_hover: None,
+            info_drag: None,
+            settings_closing: false,
+            json_closing: false,
         };
         root.spawn_settings_watcher(cx);
         root
     }
 
     pub(crate) fn input_focused(&self, window: &Window, cx: &App) -> bool {
-        self.search_field.read(cx).focus_handle().is_focused(window)
+        (self.show_search && self.search_field.read(cx).focus_handle().is_focused(window))
+            || (self.show_recent
+                && self
+                    .recent_search
+                    .read(cx)
+                    .focus_handle()
+                    .is_focused(window))
+            || (self.show_password
+                && self
+                    .password_field
+                    .read(cx)
+                    .focus_handle()
+                    .is_focused(window))
+            || (self.page_editing && self.page_field.read(cx).focus_handle().is_focused(window))
+            || (self.show_settings
+                && self
+                    .settings_search
+                    .read(cx)
+                    .focus_handle()
+                    .is_focused(window))
+            || (self.show_json && self.json_field.read(cx).focus_handle().is_focused(window))
             || self
-                .recent_search
+                .appearance_field
                 .read(cx)
                 .focus_handle()
                 .is_focused(window)
-            || self
-                .password_field
-                .read(cx)
-                .focus_handle()
-                .is_focused(window)
-            || self.page_field.read(cx).focus_handle().is_focused(window)
             || self
                 .annotation_text
                 .read(cx)
@@ -299,6 +367,7 @@ impl Root {
     pub(crate) fn set_zoom(&mut self, zoom: f32) {
         self.zoom = zoom.clamp(0.1, 8.0);
         self.fit_mode = FitMode::None;
+        self.selection = None;
     }
 
     pub(crate) fn item_height(&self) -> f32 {
@@ -335,6 +404,7 @@ impl Render for Root {
         window.set_rem_size(px(self.settings.font_size()));
         if self.pending_background_apply {
             window.set_background_appearance(self.vibrancy.into());
+            crate::apply_window_frame(window, self.vibrancy);
             self.pending_background_apply = false;
         }
         let palette = self.palette;
@@ -381,6 +451,9 @@ impl Render for Root {
             .on_action(cx.listener(Self::toggle_editor))
             .on_action(cx.listener(Self::toggle_toolbar))
             .on_action(cx.listener(Self::toggle_info))
+            .on_action(cx.listener(Self::toggle_settings_action))
+            .on_action(cx.listener(Self::toggle_sidebar_action))
+            .on_action(cx.listener(Self::toggle_search_action))
             .on_action(cx.listener(Self::undo_annotation_action))
             .on_action(cx.listener(Self::redo_annotation_action))
             .on_action(cx.listener(Self::delete_annotation))
@@ -390,31 +463,39 @@ impl Render for Root {
             .on_action(cx.listener(Self::save_document_as))
             .on_action(cx.listener(Self::open_tex))
             .on_drop::<ExternalPaths>(cx.listener(Self::on_drop))
-            .on_mouse_move(cx.listener(|root, event: &MouseMoveEvent, _, cx| {
+            .on_mouse_move(cx.listener(|root, event: &MouseMoveEvent, window, cx| {
+                root.update_toolbar_reveal(event.position.y.into(), window, cx);
                 if root.slider_drag.is_some() {
                     root.slider_drag_move(event.position.x, cx);
                 } else if root.scrollbar_drag {
                     root.scrollbar_drag_move(event, cx);
+                } else if root.info_drag.is_some() {
+                    root.info_drag_move(event.position.x, cx);
                 }
             }))
             .on_mouse_up(
                 MouseButton::Left,
                 cx.listener(|root, _: &MouseUpEvent, _, cx| {
-                    root.slider_drag_end();
+                    root.slider_drag_end(cx);
                     root.scrollbar_drag_end(cx);
+                    root.info_drag_end(cx);
                 }),
             )
             .on_mouse_up_out(
                 MouseButton::Left,
                 cx.listener(|root, _: &MouseUpEvent, _, cx| {
-                    root.slider_drag_end();
+                    root.slider_drag_end(cx);
                     root.scrollbar_drag_end(cx);
+                    root.info_drag_end(cx);
                 }),
             )
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|root, _, _, cx| {
-                    if root.open_menu.take().is_some() {
+                    let menu_open = root.open_menu.take().is_some();
+                    let page_edit = root.page_editing;
+                    root.page_editing = false;
+                    if menu_open || page_edit {
                         cx.notify();
                     }
                 }),
@@ -423,7 +504,7 @@ impl Render for Root {
         if let Some(family) = self.settings.font_family_name() {
             root_element = root_element.font_family(family);
         }
-        if self.settings.show_toolbar {
+        if self.toolbar_pinned_frame && self.toolbar_reveal_progress >= 1.0 {
             root_element = root_element.child(self.top_bar(cx, palette));
         } else {
             root_element = root_element.child(self.toolbar_reveal(cx, palette));
@@ -438,7 +519,7 @@ impl Render for Root {
                 cache: self.cache.clone(),
                 scale: self.render_scale(),
                 rotation: self.rotation,
-                theme: self.theme,
+                filter: filter_key(self.filter_appearance),
                 palette,
                 item_height: self.item_height(),
                 hits: self.hits.clone(),
@@ -484,8 +565,8 @@ impl Render for Root {
                         .on_mouse_move(cx.listener(Self::mouse_move))
                         .on_mouse_up(MouseButton::Left, cx.listener(Self::mouse_up))
                         .on_mouse_up_out(MouseButton::Left, cx.listener(Self::mouse_up))
-                        .children(selection_overlay)
                         .child(list)
+                        .children(selection_overlay)
                 }
                 ViewMode::Single => {
                     let page = render_page_item(self.current_page, &canvas_view, window, cx);
@@ -500,7 +581,6 @@ impl Render for Root {
                         .on_mouse_move(cx.listener(Self::mouse_move))
                         .on_mouse_up(MouseButton::Left, cx.listener(Self::mouse_up))
                         .on_mouse_up_out(MouseButton::Left, cx.listener(Self::mouse_up))
-                        .children(selection_overlay)
                         .child(
                             div()
                                 .w_full()
@@ -509,6 +589,7 @@ impl Render for Root {
                                 .justify_center()
                                 .child(page),
                         )
+                        .children(selection_overlay)
                 }
             };
             let annotation_bar: Option<gpui::AnyElement> =
@@ -545,13 +626,24 @@ impl Render for Root {
                 .child(scroll_area)
                 .children(self.progress_overlay(cx, palette))
                 .children(annotation_bar);
+            let page_area = page_area
+                .with_animation(
+                    format!(
+                        "page-view-{:?}-{:?}-{}",
+                        self.mode, self.fit_mode, self.rotation
+                    ),
+                    gpui::Animation::new(Duration::from_millis(180))
+                        .with_easing(gpui::ease_out_quint()),
+                    |el, delta| el.opacity(0.35 + 0.65 * delta),
+                )
+                .into_any_element();
 
             let sidebar = SidebarData {
                 root: weak.clone(),
                 document: self.document.clone(),
                 cache: self.cache.clone(),
                 palette,
-                theme: self.theme,
+                filter: filter_key(self.filter_appearance),
                 rotation: self.rotation,
                 active_page: self.current_page,
                 thumb_scroll: self.thumb_scroll.clone(),
@@ -599,6 +691,7 @@ impl Render for Root {
                 let document = self.document.as_ref().expect("document present");
                 let metadata = document.metadata().clone();
                 Some(info_panel(InfoData {
+                    root: weak.clone(),
                     fields: &self.info_fields,
                     metadata: &metadata,
                     page_count,
@@ -608,7 +701,7 @@ impl Render for Root {
                         .and_then(|path| std::fs::metadata(path).ok())
                         .map(|meta| meta.len()),
                     encrypted: document.is_encrypted(),
-                    width: self.settings.thumbnail_width(),
+                    width: self.settings.info_width(),
                     palette,
                     animate: self.settings.animations,
                 }))
@@ -633,6 +726,49 @@ impl Render for Root {
         let password_visible = self.show_password;
         let search_visible = self.show_search;
 
+        // Window-wide drag plumbing: sliders and the scrollbar live under
+        // occluding overlays and scroll containers, so during a drag the move
+        // and up events are handled globally (per-frame paint listener).
+        let drag_root = weak.clone();
+        let drag_up_root = weak.clone();
+        root_element = root_element.child(
+            canvas(
+                |_, _, _| 0u8,
+                move |_, _, window, _| {
+                    window.on_mouse_event({
+                        let root = drag_root.clone();
+                        move |event: &MouseMoveEvent, phase, _, cx| {
+                            if phase == DispatchPhase::Capture {
+                                let _ = root.update(cx, |root, cx| {
+                                    if root.slider_drag.is_some() {
+                                        root.slider_drag_move(event.position.x, cx);
+                                    } else if root.scrollbar_drag {
+                                        root.scrollbar_drag_move(event, cx);
+                                    } else if root.info_drag.is_some() {
+                                        root.info_drag_move(event.position.x, cx);
+                                    }
+                                });
+                            }
+                        }
+                    });
+                    window.on_mouse_event({
+                        let root = drag_up_root.clone();
+                        move |_: &MouseUpEvent, phase, _, cx| {
+                            if phase == DispatchPhase::Capture {
+                                let _ = root.update(cx, |root, cx| {
+                                    root.slider_drag_end(cx);
+                                    root.scrollbar_drag_end(cx);
+                                    root.info_drag_end(cx);
+                                });
+                            }
+                        }
+                    });
+                },
+            )
+            .absolute()
+            .size_full(),
+        );
+
         root_element
             .children(if recent_visible {
                 vec![self.recent_menu(cx, palette, recent_paths)]
@@ -649,8 +785,13 @@ impl Render for Root {
             } else {
                 Vec::new()
             })
-            .children(if self.show_settings {
+            .children(if self.show_settings || self.settings_closing {
                 vec![self.settings_overlay(cx).into_any_element()]
+            } else {
+                Vec::new()
+            })
+            .children(if self.show_json || self.json_closing {
+                vec![self.json_overlay(cx).into_any_element()]
             } else {
                 Vec::new()
             })
@@ -671,7 +812,7 @@ impl Render for Root {
                     .bg(palette.panel)
                     .border_1()
                     .border_color(palette.border)
-                    .rounded(px(4.0))
+                    .rounded(px(8.0))
                     .child(error);
                 let toast: gpui::AnyElement = if self.settings.animations {
                     toast

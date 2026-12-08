@@ -1,16 +1,16 @@
 use super::{
     buttons::{icon_button, menu_button, nav_button, separator, window_control},
-    controls::tooltip_view,
+    controls::{APPEARANCE_BAR_WIDTH, BoundsCell, SliderKind, slider, tooltip_view},
     menu::{MenuEntry, panel},
     root::{FitMode, Root, ViewMode, tabular},
 };
 use crate::{actions::*, theme::Palette};
 use gpui::{
-    Anchor, Animation, AnimationExt, AnyElement, Context, CursorStyle, InteractiveElement,
-    IntoElement, MouseButton, ParentElement, StatefulInteractiveElement, Styled, Window,
-    WindowControlArea, div, ease_out_quint, point, px, svg,
+    Anchor, AnimationExt, AnyElement, Context, CursorStyle, InteractiveElement, IntoElement,
+    MouseButton, ParentElement, StatefulInteractiveElement, Styled, Window, WindowControlArea, div,
+    point, px, svg,
 };
-use std::time::Duration;
+use std::{cell::RefCell, rc::Rc, time::Duration};
 impl Root {
     pub(super) fn toolbar_menu_entries(&self) -> Vec<MenuEntry> {
         let has_doc = self.document.is_some();
@@ -85,13 +85,6 @@ impl Root {
             MenuEntry::Separator,
             MenuEntry::Section("Tools"),
             MenuEntry::item("recent", "Recent Files", None, true, self.show_recent),
-            MenuEntry::item(
-                "editor",
-                "LaTeX Editor",
-                Some("Ctrl Alt T"),
-                true,
-                self.editor_visible,
-            ),
             MenuEntry::item("settings", "Settings", None, true, self.show_settings),
         ]
     }
@@ -118,7 +111,7 @@ impl Root {
                 }
             }
             "rotate" => self.rotate(&Rotate, window, cx),
-            "toolbar" => self.set_toolbar_visible(!self.settings.show_toolbar, cx),
+            "toolbar" => self.set_toolbar_visible(!self.settings.show_toolbar, window, cx),
             "info" => self.toggle_info(&ToggleInfo, window, cx),
             "export" => self.export_page(&ExportPage, window, cx),
             "annotate" | "save" | "save-as" => self.annotation_menu_action(id, window, cx),
@@ -127,7 +120,6 @@ impl Root {
                 self.show_recent = !self.show_recent;
                 cx.notify();
             }
-            "editor" => self.toggle_editor(&ToggleEditor, window, cx),
             "settings" => self.toggle_settings(window, cx),
             _ => {}
         }
@@ -139,41 +131,63 @@ impl Root {
         palette: Palette,
     ) -> AnyElement {
         let weak = cx.weak_entity();
-        let theme = icon_button(
-            weak.clone(),
-            "theme",
-            "icons/theme.svg",
-            false,
-            false,
-            palette,
-            "Appearance · Ctrl Alt D",
-            |root, window, cx| root.toggle_theme(&ToggleTheme, window, cx),
-        );
+        // Silent frosted-glass toggle: never shows a selected/pressed state,
+        // switching happens quietly without remounting or animating itself.
         let vibrancy = icon_button(
             weak,
             "vibrancy",
             "icons/vibrancy.svg",
-            self.vibrancy.is_translucent(),
+            false,
             false,
             palette,
             "Transparency",
             |root, window, cx| root.toggle_vibrancy(&ToggleVibrancy, window, cx),
         );
-        let row = div().flex().flex_none().items_center().gap(px(2.0));
-        if !self.settings.animations {
-            return row.child(theme).child(vibrancy).into_any_element();
-        }
-        row.child(div().child(theme).with_animation(
-            format!("appearance-theme-{}", self.theme.id()),
-            Animation::new(Duration::from_millis(180)).with_easing(ease_out_quint()),
-            |el, delta| el.opacity(0.5 + 0.5 * delta).mt(px((1.0 - delta) * 3.0)),
-        ))
-        .child(div().child(vibrancy).with_animation(
-            format!("appearance-vibrancy-{}", self.vibrancy.id()),
-            Animation::new(Duration::from_millis(180)).with_easing(ease_out_quint()),
-            |el, delta| el.opacity(0.5 + 0.5 * delta).mt(px((1.0 - delta) * 3.0)),
-        ))
-        .into_any_element()
+        // Continuous light-to-dark bar, like a CSS filter percentage slider,
+        // with a percent entry next to it for exact values.
+        let bounds_cell: BoundsCell = Rc::new(RefCell::new(None));
+        let bar_root = cx.weak_entity();
+        let bar = div()
+            .id("appearance-bar")
+            .flex()
+            .flex_none()
+            .items_center()
+            .px(px(2.0))
+            .occlude()
+            .cursor(CursorStyle::PointingHand)
+            .tooltip(move |_, cx| tooltip_view("PDF Colors · Ctrl Alt D", palette, cx))
+            .child(slider(
+                bar_root,
+                SliderKind::Appearance,
+                self.appearance,
+                palette,
+                bounds_cell,
+                APPEARANCE_BAR_WIDTH,
+            ));
+        let entry = div()
+            .id("appearance-percent")
+            .w(px(52.0))
+            .h(px(20.0))
+            .px(px(4.0))
+            .flex()
+            .items_center()
+            .occlude()
+            .rounded(px(5.0))
+            .bg(palette.surface)
+            .border_1()
+            .border_color(palette.border)
+            .text_xs()
+            .font_features(tabular())
+            .child(self.appearance_field.clone());
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(4.0))
+            .child(bar)
+            .child(entry)
+            .child(vibrancy)
+            .into_any_element()
     }
 
     pub(super) fn toolbar_reveal(
@@ -181,30 +195,106 @@ impl Root {
         cx: &mut Context<Self>,
         palette: Palette,
     ) -> impl IntoElement {
-        let revealed = self.toolbar_revealed || self.open_menu == Some("overflow");
-        let height = if revealed { 46.0 } else { 6.0 };
-        let bar: gpui::AnyElement = if revealed {
-            self.floating_bar(cx, palette).into_any_element()
+        let progress = self.toolbar_reveal_progress.clamp(0.0, 1.0);
+        let height = 48.0 * progress;
+        let bar: gpui::AnyElement = if progress > 0.0 {
+            if self.toolbar_pinned_frame {
+                self.top_bar(cx, palette).into_any_element()
+            } else {
+                self.floating_bar(cx, palette).into_any_element()
+            }
         } else {
             div().into_any_element()
         };
         div()
             .id("toolbar-reveal")
-            .absolute()
-            .top(px(0.0))
-            .left(px(0.0))
-            .right(px(0.0))
+            .flex_none()
+            .w_full()
             .h(px(height))
-            .px(px(8.0))
-            .flex()
-            .justify_center()
-            .on_hover(cx.listener(|root, hovered: &bool, _, cx| {
-                if root.toolbar_revealed != *hovered {
-                    root.toolbar_revealed = *hovered;
-                    cx.notify();
-                }
-            }))
+            .overflow_hidden()
             .child(bar)
+    }
+
+    /// Opens or closes the hidden frame. The frame row and the window height
+    /// grow by the same amount so the body keeps its size instead of being
+    /// squeezed, and the window resize is stepped to play as an animation.
+    pub(super) fn animate_toolbar_reveal(
+        &mut self,
+        expanded: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let target = if expanded { 1.0 } else { 0.0 };
+        let start = self.toolbar_reveal_progress;
+        if (start - target).abs() < f32::EPSILON {
+            return;
+        }
+        self.toolbar_anim_generation = self.toolbar_anim_generation.wrapping_add(1);
+        let generation = self.toolbar_anim_generation;
+        let viewport = window.viewport_size();
+        let base_hidden = f32::from(viewport.height) - 48.0 * start;
+
+        if window.is_maximized() {
+            self.toolbar_reveal_progress = target;
+            self.toolbar_pinned_frame = self.settings.show_toolbar;
+            cx.notify();
+            return;
+        }
+
+        let width = viewport.width;
+        let weak = cx.weak_entity();
+        cx.spawn_in(window, async move |_, cx| {
+            const STEPS: u32 = 10;
+            let ease = gpui::ease_out_quint();
+            for step in 1..=STEPS {
+                cx.background_executor()
+                    .timer(Duration::from_millis(16))
+                    .await;
+                let progress = start + (target - start) * ease(step as f32 / STEPS as f32);
+                let alive = weak
+                    .update_in(cx, |root, window, cx| {
+                        if root.toolbar_anim_generation != generation {
+                            return false;
+                        }
+                        root.toolbar_reveal_progress = progress;
+                        if !window.is_maximized() {
+                            window.resize(gpui::size(width, px(base_hidden + 48.0 * progress)));
+                        }
+                        if step == STEPS {
+                            root.toolbar_pinned_frame = root.settings.show_toolbar;
+                        }
+                        cx.notify();
+                        true
+                    })
+                    .unwrap_or(false);
+                if !alive {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// Reveals the hidden toolbar when the pointer is near the top edge and
+    /// retracts it once the pointer leaves the strip. The window's resize
+    /// border swallows the first few pixels, so the trigger sits below it
+    /// instead of relying on hover inside a 6px in-client strip.
+    pub(super) fn update_toolbar_reveal(
+        &mut self,
+        pointer_y: f32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.toolbar_pinned_frame {
+            return;
+        }
+        let enter = pointer_y <= 24.0;
+        let stay = self.toolbar_revealed && pointer_y <= 52.0;
+        let revealed = enter || stay;
+        if self.toolbar_revealed != revealed {
+            self.toolbar_revealed = revealed;
+            self.animate_toolbar_reveal(revealed, window, cx);
+        }
     }
 
     pub(super) fn floating_bar(
@@ -220,24 +310,15 @@ impl Root {
             .unwrap_or_else(|| "Swiftleaf".to_string());
         let bar = div()
             .id("floating-toolbar")
-            .mt(px(6.0))
-            .h(px(36.0))
+            .h(px(48.0))
             .w_full()
             .flex()
             .items_center()
             .gap(px(2.0))
-            .px(px(6.0))
-            .bg(palette.panel)
-            .border_1()
+            .px(px(8.0))
+            .border_b_1()
             .border_color(palette.border)
-            .rounded(px(4.0))
             .window_control_area(WindowControlArea::Drag)
-            .shadow(vec![gpui::BoxShadow {
-                color: gpui::hsla(0.0, 0.0, 0.0, 0.3),
-                offset: point(px(0.0), px(4.0)),
-                blur_radius: px(16.0),
-                spread_radius: px(0.0),
-            }])
             .on_mouse_down(MouseButton::Left, |event, window, cx| {
                 if event.click_count == 2 {
                     window.zoom_window();
@@ -266,6 +347,7 @@ impl Root {
                     .child(file_name),
             )
             .child(self.appearance_control(cx, palette))
+            .child(self.settings_button(cx, palette))
             .child(self.overflow_control(cx, palette))
             .child(separator(palette))
             .child(window_control(
@@ -289,17 +371,41 @@ impl Root {
                 palette,
                 "Close",
             ));
+        let bar = if palette.is_translucent() {
+            bar
+        } else {
+            bar.bg(palette.panel)
+        };
         if self.settings.animations {
             bar.with_animation(
                 ("floating-toolbar", 0_u64),
                 gpui::Animation::new(Duration::from_millis(140))
                     .with_easing(gpui::ease_out_quint()),
-                |el, delta| el.opacity(delta).mt(px(6.0 - (1.0 - delta) * 4.0)),
+                |el, delta| el.opacity(delta),
             )
             .into_any_element()
         } else {
             bar.into_any_element()
         }
+    }
+
+    /// Settings entry directly on the toolbar, outside the overflow menu.
+    pub(super) fn settings_button(
+        &self,
+        cx: &mut Context<Self>,
+        palette: Palette,
+    ) -> impl IntoElement {
+        let weak = cx.weak_entity();
+        icon_button(
+            weak,
+            "open-settings",
+            "icons/settings.svg",
+            false,
+            false,
+            palette,
+            "Settings",
+            |root, window, cx| root.toggle_settings(window, cx),
+        )
     }
 
     pub(super) fn overflow_control(
@@ -466,6 +572,7 @@ impl Root {
                     .h(px(26.0))
                     .overflow_hidden()
                     .key_context("PageField")
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_action(cx.listener(Self::confirm_page))
                     .on_action(cx.listener(Self::cancel_page_edit))
                     .child(self.page_field.clone())
@@ -562,6 +669,7 @@ impl Root {
                 |root, window, cx| root.toggle_search(window, cx),
             ))
             .child(self.appearance_control(cx, palette))
+            .child(self.settings_button(cx, palette))
             .child(self.overflow_control(cx, palette))
             .child(separator(palette))
             .child(window_control(
@@ -586,7 +694,7 @@ impl Root {
                 "Close",
             ));
 
-        div()
+        let bar = div()
             .id("top-bar")
             .relative()
             .h(px(48.0))
@@ -594,7 +702,6 @@ impl Root {
             .flex()
             .items_center()
             .px(px(8.0))
-            .bg(palette.panel)
             .border_b_1()
             .border_color(palette.border)
             .window_control_area(WindowControlArea::Drag)
@@ -615,6 +722,11 @@ impl Root {
                     .px(px(8.0))
                     .child(center),
             )
-            .child(right)
+            .child(right);
+        if palette.is_translucent() {
+            bar
+        } else {
+            bar.bg(palette.panel)
+        }
     }
 }
