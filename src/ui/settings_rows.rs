@@ -42,7 +42,7 @@ impl Root {
         // Keybindings, plugins and about render their own section cards;
         // every other category's rows are wrapped in one here so the text
         // never touches the card edges.
-        let push_rows = |mut content: gpui::Stateful<gpui::Div>,
+        let push_rows = |content: gpui::Stateful<gpui::Div>,
                          category,
                          rows: Vec<AnyElement>|
          -> gpui::Stateful<gpui::Div> {
