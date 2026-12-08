@@ -5,6 +5,12 @@ use crate::{
     theme::{Palette, Theme, Vibrancy},
 };
 
+use super::text_field::{
+    Backspace as TextBackspace, Copy as TextCopy, Cut as TextCut, Delete as TextDelete,
+    End as TextEnd, Home as TextHome, Left as TextLeft, Paste as TextPaste, Right as TextRight,
+    SelectAll as TextSelectAll, SelectLeft as TextSelectLeft, SelectRight as TextSelectRight,
+};
+
 pub struct ThemeEntry {
     pub id: &'static str,
     pub label: &'static str,
@@ -15,6 +21,10 @@ pub trait ThemeRegistry {
     fn register(&mut self, entry: ThemeEntry);
     fn themes(&self) -> &[ThemeEntry];
 
+    /// Palette factory lookup. Kept as the extension point for plugins that
+    /// register custom themes; the built-in reader drives palettes through
+    /// `Palette::mix` instead.
+    #[allow(dead_code)]
     fn palette_for(&self, id: &str, vibrancy: Vibrancy, opacity: f32) -> Option<Palette> {
         self.themes()
             .iter()
@@ -156,6 +166,12 @@ impl CommandStore {
             builtin("cmd-g", || {
                 KeyBinding::new("cmd-g", GotoPage, Some("Swiftleaf"))
             }),
+            builtin("copy-page", || {
+                KeyBinding::new("ctrl-c", CopyPageText, Some("Swiftleaf"))
+            }),
+            builtin("copy-page-cmd", || {
+                KeyBinding::new("cmd-c", CopyPageText, Some("Swiftleaf"))
+            }),
             builtin("ctrl-alt-c", || {
                 KeyBinding::new("ctrl-alt-c", CopyPageText, Some("Swiftleaf"))
             }),
@@ -215,7 +231,6 @@ impl CommandStore {
             builtin("shift-g", || {
                 KeyBinding::new("shift-g", LastPage, Some("Swiftleaf"))
             }),
-            builtin("d", || KeyBinding::new("d", ToggleTheme, Some("Swiftleaf"))),
             builtin("enter", || {
                 KeyBinding::new("enter", ConfirmSearch, Some("SearchField"))
             }),
@@ -225,6 +240,9 @@ impl CommandStore {
             builtin("enter", || {
                 KeyBinding::new("enter", ConfirmPassword, Some("PasswordField"))
             }),
+            builtin("escape", || {
+                KeyBinding::new("escape", CancelPassword, Some("PasswordField"))
+            }),
             builtin("enter", || {
                 KeyBinding::new("enter", ConfirmPage, Some("PageField"))
             }),
@@ -233,9 +251,6 @@ impl CommandStore {
             }),
             builtin("escape", || {
                 KeyBinding::new("escape", CloseSettings, Some("Settings"))
-            }),
-            builtin("ctrl-alt-t", || {
-                KeyBinding::new("ctrl-alt-t", ToggleEditor, Some("Swiftleaf"))
             }),
             builtin("ctrl-shift-t", || {
                 KeyBinding::new("ctrl-shift-t", ToggleToolbar, Some("Swiftleaf"))
@@ -249,30 +264,109 @@ impl CommandStore {
             builtin("cmd-i", || {
                 KeyBinding::new("cmd-i", ToggleInfo, Some("Swiftleaf"))
             }),
-            builtin("ctrl-alt-o", || {
-                KeyBinding::new("ctrl-alt-o", EditorOpen, Some("Editor"))
+            builtin("ctrl-,", || {
+                KeyBinding::new("ctrl-,", ToggleSettings, Some("Swiftleaf"))
+            }),
+            builtin("cmd-,", || {
+                KeyBinding::new("cmd-,", ToggleSettings, Some("Swiftleaf"))
+            }),
+            builtin("ctrl-p", || {
+                KeyBinding::new("ctrl-p", Print, Some("Swiftleaf"))
+            }),
+            builtin("cmd-p", || {
+                KeyBinding::new("cmd-p", Print, Some("Swiftleaf"))
+            }),
+            builtin("ctrl-shift-e", || {
+                KeyBinding::new("ctrl-shift-e", ExportPage, Some("Swiftleaf"))
+            }),
+            builtin("cmd-shift-e", || {
+                KeyBinding::new("cmd-shift-e", ExportPage, Some("Swiftleaf"))
+            }),
+            builtin("ctrl-r", || {
+                KeyBinding::new("ctrl-r", Rotate, Some("Swiftleaf"))
+            }),
+            builtin("cmd-r", || {
+                KeyBinding::new("cmd-r", Rotate, Some("Swiftleaf"))
+            }),
+            builtin("ctrl-alt-m", || {
+                KeyBinding::new("ctrl-alt-m", ToggleMode, Some("Swiftleaf"))
+            }),
+            builtin("cmd-alt-m", || {
+                KeyBinding::new("cmd-alt-m", ToggleMode, Some("Swiftleaf"))
+            }),
+            builtin("ctrl-b", || {
+                KeyBinding::new("ctrl-b", ToggleSidebar, Some("Swiftleaf"))
+            }),
+            builtin("cmd-b", || {
+                KeyBinding::new("cmd-b", ToggleSidebar, Some("Swiftleaf"))
+            }),
+            builtin("ctrl-shift-f", || {
+                KeyBinding::new("ctrl-shift-f", ToggleSearch, Some("Swiftleaf"))
+            }),
+            builtin("cmd-shift-f", || {
+                KeyBinding::new("cmd-shift-f", ToggleSearch, Some("Swiftleaf"))
+            }),
+            builtin("ctrl-alt-v", || {
+                KeyBinding::new("ctrl-alt-v", ToggleVibrancy, Some("Swiftleaf"))
+            }),
+            builtin("cmd-alt-v", || {
+                KeyBinding::new("cmd-alt-v", ToggleVibrancy, Some("Swiftleaf"))
+            }),
+            builtin("f3", || KeyBinding::new("f3", NextHit, Some("Swiftleaf"))),
+            builtin("shift-f3", || {
+                KeyBinding::new("shift-f3", PreviousHit, Some("Swiftleaf"))
+            }),
+            builtin("ctrl-shift-=", || {
+                KeyBinding::new("ctrl-shift-=", ZoomIn, Some("Swiftleaf"))
+            }),
+            builtin("cmd-shift-=", || {
+                KeyBinding::new("cmd-shift-=", ZoomIn, Some("Swiftleaf"))
             }),
             builtin("backspace", || {
-                KeyBinding::new("backspace", EditorBackspace, Some("Editor"))
+                KeyBinding::new("backspace", TextBackspace, Some("TextField"))
             }),
             builtin("delete", || {
-                KeyBinding::new("delete", EditorDelete, Some("Editor"))
+                KeyBinding::new("delete", TextDelete, Some("TextField"))
             }),
             builtin("left", || {
-                KeyBinding::new("left", EditorLeft, Some("Editor"))
+                KeyBinding::new("left", TextLeft, Some("TextField"))
             }),
             builtin("right", || {
-                KeyBinding::new("right", EditorRight, Some("Editor"))
+                KeyBinding::new("right", TextRight, Some("TextField"))
             }),
-            builtin("up", || KeyBinding::new("up", EditorUp, Some("Editor"))),
-            builtin("down", || {
-                KeyBinding::new("down", EditorDown, Some("Editor"))
+            builtin("shift-left", || {
+                KeyBinding::new("shift-left", TextSelectLeft, Some("TextField"))
             }),
-            builtin("tab", || {
-                KeyBinding::new("tab", EditorComplete, Some("Editor"))
+            builtin("shift-right", || {
+                KeyBinding::new("shift-right", TextSelectRight, Some("TextField"))
             }),
-            builtin("ctrl-enter", || {
-                KeyBinding::new("ctrl-enter", EditorCompile, Some("Editor"))
+            builtin("home", || {
+                KeyBinding::new("home", TextHome, Some("TextField"))
+            }),
+            builtin("end", || KeyBinding::new("end", TextEnd, Some("TextField"))),
+            builtin("ctrl-a", || {
+                KeyBinding::new("ctrl-a", TextSelectAll, Some("TextField"))
+            }),
+            builtin("cmd-a", || {
+                KeyBinding::new("cmd-a", TextSelectAll, Some("TextField"))
+            }),
+            builtin("ctrl-c", || {
+                KeyBinding::new("ctrl-c", TextCopy, Some("TextField"))
+            }),
+            builtin("cmd-c", || {
+                KeyBinding::new("cmd-c", TextCopy, Some("TextField"))
+            }),
+            builtin("ctrl-x", || {
+                KeyBinding::new("ctrl-x", TextCut, Some("TextField"))
+            }),
+            builtin("cmd-x", || {
+                KeyBinding::new("cmd-x", TextCut, Some("TextField"))
+            }),
+            builtin("ctrl-v", || {
+                KeyBinding::new("ctrl-v", TextPaste, Some("TextField"))
+            }),
+            builtin("cmd-v", || {
+                KeyBinding::new("cmd-v", TextPaste, Some("TextField"))
             }),
         ];
         for command in commands {
