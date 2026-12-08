@@ -11,7 +11,7 @@ use crate::theme::Palette;
 
 use super::{
     annotation::{OverlayData, overlay, text_overlay},
-    page_cache::{ImageKey, PageCache, RenderKey, to_render_image},
+    page_cache::{ImageKey, PageCache, PREVIEW_SCALE, RenderKey, to_render_image},
     root::Root,
 };
 
@@ -21,7 +21,7 @@ pub struct SelectionRect {
     pub end: gpui::Point<gpui::Pixels>,
 }
 
-const RENDER_RADIUS: usize = 3;
+const RENDER_RADIUS: usize = 6;
 
 #[derive(Clone)]
 pub struct PageViewData {
@@ -69,6 +69,8 @@ pub fn render_page_item(
 
     let key = RenderKey::new(index, data.scale);
     let image_key = ImageKey::new(key, data.rotation, data.filter);
+    let preview_key = RenderKey::new(index, PREVIEW_SCALE);
+    let preview_image_key = ImageKey::new(preview_key, data.rotation, data.filter);
     let mut cache = data.cache.lock().expect("page cache lock");
     let mut preview = false;
     let image = if let Some(image) = cache.image(image_key) {
@@ -76,6 +78,14 @@ pub fn render_page_item(
     } else if let Some(raw) = cache.raw(key) {
         let image = to_render_image(&raw, data.rotation, data.filter);
         cache.insert_image(image_key, image.clone());
+        Some(image)
+    } else if let Some(raw) = cache.raw(preview_key) {
+        // The full render is not ready, but a fast low-res render already
+        // landed: convert it on the spot so scrolling shows content instead
+        // of an empty placeholder.
+        let image = to_render_image(&raw, data.rotation, data.filter);
+        cache.insert_image(preview_image_key, image.clone());
+        preview = true;
         Some(image)
     } else if let Some(image) = cache.preview(index, data.rotation, data.filter) {
         preview = true;
@@ -88,8 +98,15 @@ pub fn render_page_item(
 
     if (image.is_none() || preview) && data.current_page.abs_diff(index) <= RENDER_RADIUS {
         let root = data.root.clone();
+        let full_pending = image.is_some() && !preview;
         let _ = root.update(cx, |root, cx| {
-            root.ensure_rendered(index, key, data.rotation, data.filter, true, cx)
+            if !full_pending {
+                // Queue the cheap low-res render first: it lands within a
+                // frame of the page scrolling into view. The full render
+                // follows in the background and replaces it when done.
+                root.ensure_rendered(index, preview_key, data.rotation, data.filter, false, cx);
+            }
+            root.ensure_rendered(index, key, data.rotation, data.filter, true, cx);
         });
     }
 

@@ -19,13 +19,14 @@ use super::{
     annotation::page_point,
     page_cache::{
         ImageKey, RenderKey, page_at_offset, prefetch_pages, to_render_image, to_rgba_image,
+        PREVIEW_SCALE,
     },
     page_view::SelectionRect,
     root::{FitMode, Root, ViewMode},
     sidebar::SidebarTab,
 };
 
-const PREFETCH_RADIUS: usize = 2;
+const PREFETCH_RADIUS: usize = 6;
 
 impl Root {
     pub fn ensure_rendered(
@@ -347,6 +348,12 @@ impl Root {
         let filter = super::page_cache::filter_key(self.appearance);
         for index in pages {
             let key = RenderKey::new(index, self.render_scale());
+            // The fast low-res render is queued first so flipping through
+            // pages always shows content within a frame, then the full
+            // render replaces it. `ensure_rendered` deduplicates via the
+            // pending set, so completed previews cost nothing.
+            let preview_key = RenderKey::new(index, PREVIEW_SCALE);
+            self.ensure_rendered(index, preview_key, rotation, filter, false, cx);
             self.ensure_rendered(index, key, rotation, filter, true, cx);
         }
     }
@@ -580,6 +587,9 @@ impl Root {
             window.on_next_frame(move |_, app| {
                 let _ = weak.update(app, |root, cx| root.sync_current_page(cx));
             });
+            // Scrolling can stall inside one page; the debounced prefetch
+            // still tops up the neighbourhood once the wheel settles.
+            self.schedule_prefetch(cx);
         }
         if !(event.modifiers.control || event.modifiers.platform) {
             return;

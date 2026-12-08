@@ -9,8 +9,10 @@ use rayon::prelude::*;
 use smallvec::SmallVec;
 use swiftleaf::pdf::RenderedPage;
 
-const MAX_RAW_PAGES: usize = 32;
-const MAX_IMAGES: usize = 48;
+// Memory is deliberately generous: keeping every visited page resident makes
+// scrolling instant — a page that has ever been on screen never renders twice.
+const MAX_RAW_PAGES: usize = 512;
+const MAX_IMAGES: usize = 1024;
 const PARALLEL_PIXEL_THRESHOLD: usize = 200_000;
 pub const PREVIEW_SCALE: f32 = 0.4;
 pub const THUMB_PREVIEW_SCALE: f32 = 0.12;
