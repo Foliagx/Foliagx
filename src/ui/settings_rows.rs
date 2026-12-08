@@ -214,6 +214,24 @@ impl Root {
                     .gap(px(12.0))
                     .child(nav)
                     .child(content),
+            )
+            .child(
+                // Measures the panel's natural (unclamped) height every
+                // frame even while the wrapper locks or animates it, because
+                // an absolute child of the panel covers the panel's padding
+                // box regardless of the wrapper's clamped height.
+                canvas(
+                    {
+                        let measure_cell = self.settings_panel_bounds.clone();
+                        move |bounds, _, _| {
+                            *measure_cell.borrow_mut() = Some(bounds);
+                            bounds
+                        }
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .size_full(),
             );
         let panel: AnyElement = if animate {
             panel
@@ -228,25 +246,10 @@ impl Root {
         };
 
         // The panel sits inside a height wrapper so switching categories can
-        // animate the panel's height: the canvas reports the panel's natural
-        // (unclamped) height every frame, the wrapper locks at the old value
-        // until the new one lands, then animates between the two.
-        let measure_cell = self.settings_panel_bounds.clone();
-        let measured = div()
-            .w(px(700.0))
-            .items_start()
-            .child(panel)
-            .child(
-                canvas(
-                    move |bounds, _, _| {
-                        *measure_cell.borrow_mut() = Some(bounds);
-                        bounds
-                    },
-                    |_, _, _, _| {},
-                )
-                .absolute()
-                .size_full(),
-            );
+        // animate the panel's height: the wrapper locks at the old value
+        // until the canvas reports the new natural height, then animates
+        // between the two.
+        let measured = div().w(px(700.0)).items_start().child(panel);
         let measured: AnyElement = if let Some((from, to, epoch)) = self.settings_panel_anim {
             measured
                 .h(px(from))
