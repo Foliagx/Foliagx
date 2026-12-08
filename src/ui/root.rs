@@ -25,6 +25,7 @@ use crate::{
 
 use super::{
     annotation::AnnotationState,
+    controls::progress_bar,
     editor::Editor,
     extensions::{CommandStore, PanelStore, ThemeRegistry, ThemeStore},
     info::{InfoData, InfoFields, panel as info_panel},
@@ -144,6 +145,15 @@ pub struct Root {
     pub(crate) prefetch_epoch: u64,
     pub(crate) render_notify_epoch: u64,
     pub(crate) open_epoch: u64,
+    /// Bumped whenever a selection is drawn; stale background span
+    /// computations are dropped so an older drag can't overwrite a newer one.
+    pub(crate) selection_epoch: u64,
+    /// Bumped on every search edit; the debounced background search only
+    /// applies its results if the epoch is still current.
+    pub(crate) search_epoch: u64,
+    /// True while a document is being parsed in the background; shows the
+    /// indeterminate progress bar under the toolbar.
+    pub(crate) opening: bool,
     pub(crate) error: Option<SharedString>,
     pub(crate) error_epoch: u64,
     pub(crate) error_closing: bool,
@@ -327,6 +337,9 @@ impl Root {
             prefetch_epoch: 0,
             render_notify_epoch: 0,
             open_epoch: 0,
+            selection_epoch: 0,
+            search_epoch: 0,
+            opening: false,
             error: None,
             error_epoch: 0,
             error_closing: false,
@@ -627,6 +640,25 @@ impl Render for Root {
 
         if let Some(family) = self.settings.font_family_name() {
             root_element = root_element.font_family(family);
+        }
+        if self.opening {
+            // A large document can take many seconds to parse in the
+            // background; without this indicator the app looks frozen.
+            root_element = root_element.child(
+                div()
+                    .absolute()
+                    .top(px(50.0))
+                    .left_0()
+                    .right_0()
+                    .flex()
+                    .justify_center()
+                    .child(progress_bar(
+                        "open-progress",
+                        220.0,
+                        palette,
+                        self.settings.animations,
+                    )),
+            );
         }
         if self.toolbar_pinned_frame && self.toolbar_reveal_progress >= 1.0 {
             root_element = root_element.child(self.top_bar(cx, palette));

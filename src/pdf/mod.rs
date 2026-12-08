@@ -235,7 +235,7 @@ impl PdfDocument {
         let metadata_loaded = Arc::new(AtomicBool::new(false));
         let metadata_dirty = Arc::new(AtomicBool::new(false));
 
-        Ok(Self {
+        let document = Self {
             renderer,
             source: data,
             focus,
@@ -261,7 +261,11 @@ impl PdfDocument {
             metadata_started,
             metadata_loaded,
             metadata_dirty,
-        })
+        };
+        // Kick off the text-layer parse right away in the background so
+        // selection and search never wait on a UI-thread extraction later.
+        document.ensure_text();
+        Ok(document)
     }
 
     pub fn page_count(&self) -> usize {
@@ -432,6 +436,23 @@ impl PdfDocument {
                 .map(|doc| text::extract_page(doc, index))
                 .unwrap_or_default()
         })
+    }
+
+    /// Whether the whole-document text layer has finished parsing in the
+    /// background. While false, `text_spans` would block its caller until
+    /// parsing completes, so UI threads must use [`Self::try_text_spans`].
+    pub fn text_layer_ready(&self) -> bool {
+        self.extract_doc.get().is_some()
+    }
+
+    /// Like [`Self::text_spans`], but returns `None` instead of blocking
+    /// while the text layer is still being parsed in the background. Safe
+    /// to call from a UI thread.
+    pub fn try_text_spans(&self, index: usize) -> Option<&[TextSpan]> {
+        if !self.text_layer_ready() {
+            return None;
+        }
+        Some(self.text_spans(index))
     }
 
     pub fn search(&self, query: &str) -> Vec<SearchHit> {

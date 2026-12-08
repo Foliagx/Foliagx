@@ -5,6 +5,8 @@ use std::{
     time::Duration,
 };
 
+use std::collections::HashMap;
+
 use gpui::{
     AppContext, ClipboardItem, Context, ExternalPaths, MouseButton, MouseDownEvent,
     MouseMoveEvent, MouseUpEvent, PathPromptOptions, ScrollHandle, ScrollWheelEvent,
@@ -175,6 +177,7 @@ impl Root {
         }
         let epoch = self.open_epoch.wrapping_add(1);
         self.open_epoch = epoch;
+        self.opening = true;
         let password = password.map(str::to_owned);
         let open_path = path.clone();
         let weak = cx.weak_entity();
@@ -198,6 +201,7 @@ impl Root {
         result: Result<PdfDocument, OpenError>,
         cx: &mut Context<Self>,
     ) {
+        self.opening = false;
         match result {
             Ok(document) => {
                 self.document = Some(Arc::new(document));
@@ -268,13 +272,47 @@ impl Root {
 
     pub(crate) fn on_search_changed(&mut self, query: &str, cx: &mut Context<Self>) {
         self.search_query = query.to_string();
-        self.hits = self
-            .document
-            .as_ref()
-            .map(|doc| doc.search(query))
-            .unwrap_or_default();
-        self.active_hit = if self.hits.is_empty() { None } else { Some(0) };
+        self.search_epoch = self.search_epoch.wrapping_add(1);
+        let epoch = self.search_epoch;
+        self.hits.clear();
+        self.active_hit = None;
         cx.notify();
+        if query.is_empty() {
+            return;
+        }
+        let Some(document) = self.document.clone() else {
+            return;
+        };
+        // Full-text search over hundreds of pages extracts the whole text
+        // layer on first use — running that on the UI thread froze the app
+        // completely on large documents. Debounce, then search in the
+        // background and apply only the latest query's results.
+        let query = query.to_string();
+        let weak = cx.weak_entity();
+        cx.spawn(async move |_, app| {
+            app.background_executor()
+                .timer(Duration::from_millis(250))
+                .await;
+            let task = weak.update(app, |root, cx| {
+                if root.search_epoch == epoch {
+                    Some(cx.background_spawn(async move { document.search(&query) }))
+                } else {
+                    None
+                }
+            });
+            let Some(task) = task.ok().flatten() else {
+                return;
+            };
+            let hits = task.await;
+            let _ = weak.update(app, |root, cx| {
+                if root.search_epoch == epoch {
+                    root.hits = hits;
+                    root.active_hit = if root.hits.is_empty() { None } else { Some(0) };
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     pub(crate) fn on_recent_search_changed(&mut self, query: &str, cx: &mut Context<Self>) {
@@ -551,13 +589,14 @@ impl Root {
 
     /// Derives the per-page highlighted text rects from the current
     /// selection rect by intersecting it with each page's text spans.
-    /// Rects are stored in CropBox space; rendering maps them through
-    /// `screen_rect` with the live rotation and scale. A span counts as
-    /// selected when the selection covers at least half its height, and is
-    /// clipped horizontally to the selection, matching normal text-select
-    /// behaviour.
-    pub(crate) fn update_selection_spans(&mut self) {
+    /// Geometry is captured on the UI thread (item bounds are only valid
+    /// while the list is laid out); the span math — including any first
+    /// text-layer extraction — runs in the background so large documents
+    /// never freeze the UI. Rects are stored in CropBox space; rendering
+    /// maps them through `screen_rect` with the live rotation and scale.
+    pub(crate) fn update_selection_spans(&mut self, cx: &mut Context<Self>) {
         self.selection_spans.clear();
+        self.selection_epoch = self.selection_epoch.wrapping_add(1);
         let Some(selection) = self.selection else {
             return;
         };
@@ -573,53 +612,51 @@ impl Root {
         let bounds = handle.bounds();
         let offset = handle.offset();
         let scale = self.render_scale();
+        let rotation = self.rotation;
+        let current = self.current_page;
+        let single = self.mode == ViewMode::Single;
         let left = f32::from(selection.start.x.min(selection.end.x) - bounds.origin.x + offset.x);
         let right = f32::from(selection.start.x.max(selection.end.x) - bounds.origin.x + offset.x);
         let top = f32::from(selection.start.y.min(selection.end.y) - bounds.origin.y + offset.y);
         let bottom = f32::from(selection.start.y.max(selection.end.y) - bounds.origin.y + offset.y);
-        let rotation = self.rotation;
-        for index in 0..document.page_count() {
-            let Some(item) = handle.bounds_for_item(index) else {
-                continue;
-            };
-            let page = document.page(index);
-            let space = page.space();
-            let (page_w, page_h) = if rotation.is_multiple_of(2) {
-                (page.width * scale, page.height * scale)
-            } else {
-                (page.height * scale, page.width * scale)
-            };
-            let image_left = f32::from(item.origin.x) + (f32::from(item.size.width) - page_w) / 2.0;
-            let image_top = f32::from(item.origin.y) + (f32::from(item.size.height) - page_h) / 2.0;
-            let sel_left = ((left - image_left) / scale).max(0.0);
-            let sel_top = ((top - image_top) / scale).max(0.0);
-            let sel_right = ((right - image_left) / scale).min(space.width());
-            let sel_bottom = ((bottom - image_top) / scale).min(space.height());
-            if sel_right <= sel_left || sel_bottom <= sel_top {
-                continue;
-            }
-            // Map both corners into CropBox space; rotation makes the
-            // corners trade places, so normalise into an axis-aligned rect.
-            let (ax, ay) = page_point(sel_left, sel_top, space, rotation, page, scale);
-            let (bx, by) = page_point(sel_right, sel_bottom, space, rotation, page, scale);
-            let sel = PdfRect::new(ax.min(bx), ay.min(by), (bx - ax).abs(), (by - ay).abs());
-            let mut rects: Vec<PdfRect> = Vec::new();
-            for span in document.text_spans(index) {
-                let span = space.from_media(PdfRect::new(span.x, span.y, span.width, span.height));
-                let Some(overlap) = span.intersection(sel) else {
-                    continue;
-                };
-                if overlap.h < span.h * 0.5 || overlap.w < 0.5 {
-                    continue;
+        let items: Vec<(usize, (f32, f32, f32, f32))> = (0..document.page_count())
+            .filter_map(|index| {
+                handle.bounds_for_item(index).map(|item| {
+                    (
+                        index,
+                        (
+                            f32::from(item.origin.x),
+                            f32::from(item.origin.y),
+                            f32::from(item.size.width),
+                            f32::from(item.size.height),
+                        ),
+                    )
+                })
+            })
+            .collect();
+        let epoch = self.selection_epoch;
+        let weak = cx.weak_entity();
+        let task = cx.background_spawn(async move {
+            compute_selection_spans(
+                &document,
+                (left, top, right, bottom),
+                &items,
+                scale,
+                rotation,
+                single,
+                current,
+            )
+        });
+        cx.spawn(async move |_, app| {
+            let spans = task.await;
+            let _ = weak.update(app, |root, cx| {
+                if root.selection_epoch == epoch {
+                    root.selection_spans = spans;
+                    cx.notify();
                 }
-                let x = span.x.max(sel.x);
-                let x1 = span.right().min(sel.right());
-                rects.push(PdfRect::new(x, span.y, x1 - x, span.h));
-            }
-            if !rects.is_empty() {
-                self.selection_spans.insert(index, rects);
-            }
-        }
+            });
+        })
+        .detach();
     }
 
     pub(crate) fn mouse_down(
@@ -635,7 +672,7 @@ impl Root {
             start: event.position,
             end: event.position,
         });
-        self.update_selection_spans();
+        self.update_selection_spans(cx);
         cx.notify();
     }
 
@@ -656,7 +693,7 @@ impl Root {
             && let Some(selection) = self.selection.as_mut()
         {
             selection.end = event.position;
-            self.update_selection_spans();
+            self.update_selection_spans(cx);
             cx.notify();
         }
     }
@@ -751,6 +788,12 @@ impl Root {
             ViewMode::Continuous => (0..document.page_count()).collect(),
             ViewMode::Single => vec![self.current_page],
         };
+        if !document.text_layer_ready() {
+            // The background text-layer parse has not finished yet; blocking
+            // on it here would freeze the UI on large documents.
+            self.show_error("Text layer is still loading — try again in a moment", cx);
+            return;
+        }
         let mut pieces: Vec<(usize, f32, f32, String)> = Vec::new();
         for index in pages {
             let Some(item) = handle.bounds_for_item(index) else {
@@ -820,6 +863,71 @@ impl Root {
         cx.write_to_clipboard(ClipboardItem::new_string(text));
     }
 
+}
+
+/// Background half of [`Root::update_selection_spans`]: maps the selection
+/// onto each laid-out page and intersects it with the page's text spans.
+/// A span counts as selected when the selection covers at least half its
+/// height, and is clipped horizontally to the selection, matching normal
+/// text-select behaviour. Uses `try_text_spans` so a still-parsing text
+/// layer yields no spans instead of blocking the worker.
+fn compute_selection_spans(
+    document: &PdfDocument,
+    sel_px: (f32, f32, f32, f32),
+    items: &[(usize, (f32, f32, f32, f32))],
+    scale: f32,
+    rotation: usize,
+    single: bool,
+    current: usize,
+) -> HashMap<usize, Vec<PdfRect>> {
+    let (left, top, right, bottom) = sel_px;
+    let mut result: HashMap<usize, Vec<PdfRect>> = HashMap::new();
+    for (index, (origin_x, origin_y, size_w, size_h)) in items {
+        if single && *index != current {
+            continue;
+        }
+        let page = document.page(*index);
+        let space = page.space();
+        let (page_w, page_h) = if rotation.is_multiple_of(2) {
+            (page.width * scale, page.height * scale)
+        } else {
+            (page.height * scale, page.width * scale)
+        };
+        let image_left = origin_x + (size_w - page_w) / 2.0;
+        let image_top = origin_y + (size_h - page_h) / 2.0;
+        let sel_left = ((left - image_left) / scale).max(0.0);
+        let sel_top = ((top - image_top) / scale).max(0.0);
+        let sel_right = ((right - image_left) / scale).min(space.width());
+        let sel_bottom = ((bottom - image_top) / scale).min(space.height());
+        if sel_right <= sel_left || sel_bottom <= sel_top {
+            continue;
+        }
+        // Map both corners into CropBox space; rotation makes the corners
+        // trade places, so normalise into an axis-aligned rect.
+        let (ax, ay) = page_point(sel_left, sel_top, space, rotation, page, scale);
+        let (bx, by) = page_point(sel_right, sel_bottom, space, rotation, page, scale);
+        let sel = PdfRect::new(ax.min(bx), ay.min(by), (bx - ax).abs(), (by - ay).abs());
+        let Some(spans) = document.try_text_spans(*index) else {
+            continue;
+        };
+        let mut rects: Vec<PdfRect> = Vec::new();
+        for span in spans {
+            let span = space.from_media(PdfRect::new(span.x, span.y, span.width, span.height));
+            let Some(overlap) = span.intersection(sel) else {
+                continue;
+            };
+            if overlap.h < span.h * 0.5 || overlap.w < 0.5 {
+                continue;
+            }
+            let x = span.x.max(sel.x);
+            let x1 = span.right().min(sel.right());
+            rects.push(PdfRect::new(x, span.y, x1 - x, span.h));
+        }
+        if !rects.is_empty() {
+            result.insert(*index, rects);
+        }
+    }
+    result
 }
 
 fn clipped_span_text(text: &str, from: f32, to: f32) -> String {
