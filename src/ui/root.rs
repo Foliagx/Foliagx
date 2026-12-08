@@ -8,10 +8,11 @@ use std::{
 };
 
 use gpui::{
-    AnimationExt, App, AppContext, Context, DispatchPhase, ExternalPaths, FocusHandle, Focusable,
-    FontFeatures, InteractiveElement, IntoElement, MouseButton, MouseMoveEvent, MouseUpEvent,
-    ParentElement, Render, ScrollHandle, SharedString, StatefulInteractiveElement, Styled,
-    UniformListScrollHandle, Window, canvas, div, px, uniform_list,
+    AnimationExt, App, AppContext, Bounds, Context, DispatchPhase, ExternalPaths, FocusHandle,
+    Focusable, FontFeatures, InteractiveElement, IntoElement, MouseButton, MouseMoveEvent,
+    MouseUpEvent, ParentElement, Pixels, Render, ScrollHandle, SharedString,
+    StatefulInteractiveElement, Styled, UniformListScrollHandle, Window, canvas, div, px,
+    uniform_list,
 };
 use swiftleaf::pdf::annotations::PdfRect;
 use swiftleaf::pdf::{PdfDocument, SearchHit};
@@ -173,6 +174,13 @@ pub struct Root {
     /// Overlay stays mounted for its exit animation after the close action.
     pub(crate) settings_closing: bool,
     pub(crate) json_closing: bool,
+    /// Settings panel resize transition: canvas measures the panel's natural
+    /// height each frame; switching categories locks the wrapper at the old
+    /// height, then animates to the measured new one once it lands.
+    pub(crate) settings_panel_bounds: Rc<RefCell<Option<Bounds<Pixels>>>>,
+    pub(crate) settings_panel_locked: Option<f32>,
+    pub(crate) settings_panel_anim: Option<(f32, f32, u64)>,
+    pub(crate) settings_panel_anim_epoch: u64,
 }
 
 impl Root {
@@ -339,6 +347,10 @@ impl Root {
             info_drag: None,
             settings_closing: false,
             json_closing: false,
+            settings_panel_bounds: Rc::new(RefCell::new(None)),
+            settings_panel_locked: None,
+            settings_panel_anim: None,
+            settings_panel_anim_epoch: 0,
         };
         root.spawn_settings_watcher(cx);
         root

@@ -232,6 +232,68 @@ pub(crate) fn keybinding_rows(commands: &CommandStore) -> Vec<(SharedString, Sha
 }
 
 impl Root {
+    /// Switches settings categories with a panel height transition: the
+    /// wrapper locks at the old natural height, the canvas measures the new
+    /// content's height on the next frame, then the panel grows or shrinks
+    /// smoothly to it.
+    pub(crate) fn select_settings_category(
+        &mut self,
+        category: SettingsCategory,
+        cx: &mut Context<Self>,
+    ) {
+        if self.settings_category == category {
+            return;
+        }
+        if self.settings.animations && self.settings_panel_anim.is_none() {
+            if let Some(bounds) = *self.settings_panel_bounds.borrow() {
+                self.settings_panel_locked = Some(bounds.size.height.as_f32());
+            }
+        }
+        self.settings_category = category;
+        cx.notify();
+        if self.settings_panel_locked.is_some() {
+            let weak = cx.weak_entity();
+            cx.spawn(async move |_, app| {
+                app.background_executor()
+                    .timer(Duration::from_millis(60))
+                    .await;
+                let _ = weak.update(app, |root, cx| root.begin_settings_panel_anim(cx));
+            })
+            .detach();
+        }
+    }
+
+    fn begin_settings_panel_anim(&mut self, cx: &mut Context<Self>) {
+        let Some(from) = self.settings_panel_locked.take() else {
+            return;
+        };
+        let measured = self
+            .settings_panel_bounds
+            .borrow()
+            .map(|bounds| bounds.size.height.as_f32());
+        if let Some(to) = measured
+            && (to - from).abs() > 1.0
+        {
+            self.settings_panel_anim_epoch = self.settings_panel_anim_epoch.wrapping_add(1);
+            let epoch = self.settings_panel_anim_epoch;
+            self.settings_panel_anim = Some((from, to, epoch));
+            let weak = cx.weak_entity();
+            cx.spawn(async move |_, app| {
+                app.background_executor()
+                    .timer(Duration::from_millis(240))
+                    .await;
+                let _ = weak.update(app, |root, cx| {
+                    if root.settings_panel_anim_epoch == epoch {
+                        root.settings_panel_anim = None;
+                        cx.notify();
+                    }
+                });
+            })
+            .detach();
+        }
+        cx.notify();
+    }
+
     pub(crate) fn toggle_settings(&mut self, window: &mut gpui::Window, cx: &mut Context<Self>) {
         if self.show_settings {
             self.close_settings(&CloseSettings, window, cx);
@@ -266,6 +328,8 @@ impl Root {
         self.show_settings = false;
         self.slider_drag = None;
         self.open_menu = None;
+        self.settings_panel_locked = None;
+        self.settings_panel_anim = None;
         window.focus(&self.focus.clone(), cx);
         // Keep the overlay mounted for its exit animation.
         if self.settings.animations && !self.settings_closing {

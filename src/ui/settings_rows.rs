@@ -18,7 +18,8 @@ use crate::{
 };
 use gpui::{
     Animation, AnimationExt, AnyElement, Context, CursorStyle, InteractiveElement, IntoElement,
-    MouseButton, ParentElement, StatefulInteractiveElement, Styled, div, ease_out_quint, hsla, px,
+    MouseButton, ParentElement, StatefulInteractiveElement, Styled, canvas, div, ease_out_quint,
+    hsla, px,
 };
 use std::{cell::RefCell, rc::Rc, time::Duration};
 impl Root {
@@ -136,8 +137,7 @@ impl Root {
                     })
                     .on_mouse_down(MouseButton::Left, move |_, _, cx| {
                         let _ = weak.update(cx, |root, cx| {
-                            root.settings_category = category;
-                            cx.notify();
+                            root.select_settings_category(category, cx)
                         });
                     })
                     .child(category.label()),
@@ -227,6 +227,45 @@ impl Root {
             panel.into_any_element()
         };
 
+        // The panel sits inside a height wrapper so switching categories can
+        // animate the panel's height: the canvas reports the panel's natural
+        // (unclamped) height every frame, the wrapper locks at the old value
+        // until the new one lands, then animates between the two.
+        let measure_cell = self.settings_panel_bounds.clone();
+        let measured = div()
+            .w(px(700.0))
+            .items_start()
+            .child(panel)
+            .child(
+                canvas(
+                    move |bounds, _, _| {
+                        *measure_cell.borrow_mut() = Some(bounds);
+                        bounds
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .size_full(),
+            );
+        let measured: AnyElement = if let Some((from, to, epoch)) = self.settings_panel_anim {
+            measured
+                .h(px(from))
+                .overflow_hidden()
+                .with_animation(
+                    ("settings-panel-height", epoch),
+                    Animation::new(Duration::from_millis(220)).with_easing(ease_out_quint()),
+                    move |el, delta| el.h(px(from + (to - from) * delta)),
+                )
+                .into_any_element()
+        } else if let Some(locked) = self.settings_panel_locked {
+            measured
+                .h(px(locked))
+                .overflow_hidden()
+                .into_any_element()
+        } else {
+            measured.into_any_element()
+        };
+
         let overlay = div()
             .id("settings-backdrop")
             .absolute()
@@ -242,7 +281,7 @@ impl Root {
                     root.close_settings(&CloseSettings, window, cx);
                 }),
             )
-            .child(panel);
+            .child(measured);
         if self.settings_closing {
             overlay
                 .with_animation(
