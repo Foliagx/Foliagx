@@ -10,11 +10,13 @@ use gpui::{
     MouseMoveEvent, MouseUpEvent, PathPromptOptions, ScrollHandle, ScrollWheelEvent, Styled,
     Window, div, px,
 };
+use swiftleaf::pdf::annotations::PdfRect;
 use swiftleaf::pdf::{OpenError, PdfDocument};
 
 use crate::{actions::*, recent::config_dir};
 
 use super::{
+    annotation::page_point,
     page_cache::{
         ImageKey, RenderKey, page_at_offset, prefetch_pages, to_render_image, to_rgba_image,
     },
@@ -22,7 +24,6 @@ use super::{
     root::{FitMode, Root, ViewMode},
     sidebar::SidebarTab,
 };
-use crate::theme::Theme;
 
 const PREFETCH_RADIUS: usize = 2;
 
@@ -32,7 +33,7 @@ impl Root {
         index: usize,
         key: RenderKey,
         rotation: usize,
-        theme: Theme,
+        filter: u16,
         cancellable: bool,
         cx: &mut Context<Self>,
     ) {
@@ -53,7 +54,7 @@ impl Root {
         };
         let cache = self.cache.clone();
         let weak = cx.weak_entity();
-        let image_key = ImageKey::new(key, rotation, theme);
+        let image_key = ImageKey::new(key, rotation, filter);
         let task = cx.background_spawn(async move {
             let result = if cancellable {
                 document.render_page_cancellable(index, key.scale())
@@ -62,7 +63,7 @@ impl Root {
             };
             result.map(|page| {
                 page.map(|page| {
-                    let image = to_render_image(&page, rotation, theme);
+                    let image = to_render_image(&page, rotation, filter);
                     (page, image)
                 })
             })
@@ -149,10 +150,37 @@ impl Root {
                 }
             }
         }
-        match PdfDocument::open(&path, password) {
+        let epoch = self.open_epoch.wrapping_add(1);
+        self.open_epoch = epoch;
+        let password = password.map(str::to_owned);
+        let open_path = path.clone();
+        let weak = cx.weak_entity();
+        let task =
+            cx.background_spawn(async move { PdfDocument::open(&open_path, password.as_deref()) });
+        cx.spawn(async move |_, app| {
+            let result = task.await;
+            let _ = weak.update(app, |root, cx| {
+                if root.open_epoch == epoch {
+                    root.finish_open(path, result, cx);
+                }
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn finish_open(
+        &mut self,
+        path: PathBuf,
+        result: Result<PdfDocument, OpenError>,
+        cx: &mut Context<Self>,
+    ) {
+        match result {
             Ok(document) => {
                 self.document = Some(Arc::new(document));
-                self.sync_info_fields(cx);
+                if self.show_info {
+                    self.sync_info_fields(cx);
+                }
                 self.path = Some(path.clone());
                 self.pending_path = None;
                 self.show_password = false;
@@ -179,11 +207,22 @@ impl Root {
                 self.settings.last_document = Some(path.to_string_lossy().into_owned());
                 self.save_settings();
                 self.prefetch_neighbors(cx);
-                cx.spawn(async move |this, app| {
-                    let _ = this.update(app, |_, cx| cx.notify());
+                self.single_scroll.set_offset(gpui::point(px(0.0), px(0.0)));
+                let document = self.document.clone();
+                let weak = cx.weak_entity();
+                cx.spawn(async move |_, app| {
+                    for _ in 0..100 {
+                        app.background_executor()
+                            .timer(Duration::from_millis(100))
+                            .await;
+                        if document.as_ref().is_none_or(|doc| doc.outline_ready()) {
+                            let _ = weak.update(app, |_, cx| cx.notify());
+                            break;
+                        }
+                    }
                 })
                 .detach();
-                self.single_scroll.set_offset(gpui::point(px(0.0), px(0.0)));
+                cx.notify();
             }
             Err(OpenError::PasswordRequired) => {
                 self.pending_path = Some(path);
@@ -244,6 +283,18 @@ impl Root {
         self.open_path_with_password(path, Some(&password), cx);
     }
 
+    pub(crate) fn cancel_password(
+        &mut self,
+        _: &CancelPassword,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.show_password = false;
+        self.pending_path = None;
+        window.focus(&self.focus.clone(), cx);
+        cx.notify();
+    }
+
     pub(crate) fn confirm_page(
         &mut self,
         _: &ConfirmPage,
@@ -268,6 +319,7 @@ impl Root {
             return;
         }
         self.current_page = page.min(count - 1);
+        self.selection = None;
         match self.mode {
             ViewMode::Continuous => {
                 self.continuous_scroll
@@ -291,10 +343,10 @@ impl Root {
         let current = self.current_page;
         pages.sort_by_key(|page| (page.abs_diff(current), *page));
         let rotation = self.rotation;
-        let theme = self.theme;
+        let filter = super::page_cache::filter_key(self.appearance);
         for index in pages {
             let key = RenderKey::new(index, self.render_scale());
-            self.ensure_rendered(index, key, rotation, theme, true, cx);
+            self.ensure_rendered(index, key, rotation, filter, true, cx);
         }
     }
 
@@ -332,7 +384,7 @@ impl Root {
         if page != self.current_page {
             self.current_page = page;
             cx.notify();
-            self.schedule_prefetch(cx);
+            self.prefetch_neighbors(cx);
         }
     }
 
@@ -592,6 +644,7 @@ impl Root {
                 continue;
             };
             let page = document.page(index);
+            let space = page.space();
             let (page_w, page_h) = if self.rotation.is_multiple_of(2) {
                 (page.width * scale, page.height * scale)
             } else {
@@ -599,20 +652,39 @@ impl Root {
             };
             let image_left = f32::from(item.origin.x) + (f32::from(item.size.width) - page_w) / 2.0;
             let image_top = f32::from(item.origin.y) + (f32::from(item.size.height) - page_h) / 2.0;
-            let x0 = ((left - image_left) / scale).max(0.0);
-            let y0 = ((top - image_top) / scale).max(0.0);
-            let x1 = ((right - image_left) / scale).min(page.width);
-            let y1 = ((bottom - image_top) / scale).min(page.height);
+            let (first_x, first_y) = page_point(
+                left - image_left,
+                top - image_top,
+                space,
+                self.rotation,
+                page,
+                scale,
+            );
+            let (last_x, last_y) = page_point(
+                right - image_left,
+                bottom - image_top,
+                space,
+                self.rotation,
+                page,
+                scale,
+            );
+            let x0 = first_x.min(last_x);
+            let x1 = first_x.max(last_x);
+            let y0 = first_y.min(last_y);
+            let y1 = first_y.max(last_y);
             if x1 <= x0 || y1 <= y0 {
                 continue;
             }
             for span in document.text_spans(index) {
-                let overlaps = span.x < x1
-                    && span.x + span.width > x0
-                    && span.y < y1
-                    && span.y + span.height > y0;
-                if overlaps {
-                    pieces.push((index, span.y, span.x, span.text.clone()));
+                let rect = space.from_media(PdfRect::new(span.x, span.y, span.width, span.height));
+                if rect.x >= x1 || rect.x + rect.w <= x0 || rect.y >= y1 || rect.y + rect.h <= y0 {
+                    continue;
+                }
+                let from = ((x0 - rect.x) / rect.w.max(1.0)).clamp(0.0, 1.0);
+                let to = ((x1 - rect.x) / rect.w.max(1.0)).clamp(0.0, 1.0);
+                let text = clipped_span_text(&span.text, from, to);
+                if !text.is_empty() {
+                    pieces.push((index, rect.y, rect.x, text));
                 }
             }
         }
@@ -657,5 +729,29 @@ impl Root {
                 .h(height)
                 .bg(self.palette.selection),
         )
+    }
+}
+
+fn clipped_span_text(text: &str, from: f32, to: f32) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    if chars.is_empty() {
+        return String::new();
+    }
+    let start = (from * chars.len() as f32).floor() as usize;
+    let end = ((to * chars.len() as f32).ceil() as usize).min(chars.len());
+    chars[start.min(end)..end].iter().collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::clipped_span_text;
+
+    #[test]
+    fn selection_clips_span_to_characters() {
+        assert_eq!(clipped_span_text("hello", 0.0, 1.0), "hello");
+        assert_eq!(clipped_span_text("hello", 0.0, 0.5), "hel");
+        assert_eq!(clipped_span_text("hello", 0.4, 0.8), "ll");
+        assert_eq!(clipped_span_text("hello", 0.8, 1.0), "o");
+        assert_eq!(clipped_span_text("你好", 0.0, 0.5), "你");
     }
 }

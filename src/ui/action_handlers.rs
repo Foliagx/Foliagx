@@ -75,17 +75,17 @@ impl Root {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.copy_selection(window, cx);
-    }
-
-    pub fn toggle_theme(&mut self, _: &ToggleTheme, window: &mut Window, cx: &mut Context<Self>) {
         if self.input_focused(window, cx) {
             return;
         }
-        self.theme = self.theme.cycle();
-        self.settings.theme = self.theme.id().to_string();
-        self.settings.save();
-        self.refresh_palette(cx);
+        self.copy_selection(window, cx);
+    }
+
+    /// Toggle the PDF content filter between the two ends. Only the rendered
+    /// pages change — the app chrome keeps its current theme colors.
+    pub fn toggle_theme(&mut self, _: &ToggleTheme, _window: &mut Window, cx: &mut Context<Self>) {
+        let target = if self.appearance >= 0.5 { 0.0 } else { 1.0 };
+        self.set_appearance(target, cx);
     }
 
     pub fn toggle_vibrancy(
@@ -94,18 +94,17 @@ impl Root {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.input_focused(window, cx) {
-            return;
-        }
         self.vibrancy = self.vibrancy.cycle();
         self.settings.vibrancy = self.vibrancy.id().to_string();
         self.settings.save();
         window.set_background_appearance(self.vibrancy.into());
+        crate::apply_window_frame(window, self.vibrancy);
         self.refresh_palette(cx);
     }
 
     pub fn rotate(&mut self, _: &Rotate, _window: &mut Window, cx: &mut Context<Self>) {
         self.rotation = (self.rotation + 1) % 4;
+        self.selection = None;
         cx.notify();
         self.prefetch_neighbors(cx);
     }
@@ -123,6 +122,7 @@ impl Root {
             ViewMode::Continuous => ViewMode::Single,
             ViewMode::Single => ViewMode::Continuous,
         };
+        self.selection = None;
         cx.notify();
     }
 
@@ -242,19 +242,27 @@ impl Root {
     pub fn toggle_toolbar(
         &mut self,
         _: &ToggleToolbar,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.set_toolbar_visible(!self.settings.show_toolbar, cx);
+        self.set_toolbar_visible(!self.settings.show_toolbar, window, cx);
     }
 
-    pub(crate) fn set_toolbar_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
+    pub(crate) fn set_toolbar_visible(
+        &mut self,
+        visible: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.settings.show_toolbar = visible;
-        if !visible {
-            self.toolbar_revealed = false;
-        }
         self.settings.save();
-        cx.notify();
+        if visible {
+            self.toolbar_pinned_frame = true;
+            self.animate_toolbar_reveal(true, window, cx);
+        } else {
+            self.toolbar_revealed = false;
+            self.animate_toolbar_reveal(false, window, cx);
+        }
     }
 
     pub(crate) fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
@@ -263,12 +271,30 @@ impl Root {
             let has_outline = self
                 .document
                 .as_ref()
-                .is_some_and(|doc| !doc.outline().is_empty());
+                .is_some_and(|doc| !doc.outline_snapshot().is_empty());
             if self.sidebar_tab == SidebarTab::Outline && !has_outline {
                 self.sidebar_tab = SidebarTab::Thumbnails;
             }
         }
         cx.notify();
+    }
+
+    pub fn toggle_sidebar_action(
+        &mut self,
+        _: &ToggleSidebar,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.toggle_sidebar(cx);
+    }
+
+    pub fn toggle_search_action(
+        &mut self,
+        _: &ToggleSearch,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.toggle_search(window, cx);
     }
 
     pub(crate) fn set_sidebar_tab(&mut self, tab: SidebarTab, cx: &mut Context<Self>) {
