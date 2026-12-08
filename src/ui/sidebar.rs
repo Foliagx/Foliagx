@@ -1,9 +1,10 @@
 use std::sync::{Arc, Mutex};
 
 use gpui::{
-    Animation, AnimationExt, AnyElement, App, CursorStyle, InteractiveElement, IntoElement,
-    MouseButton, ParentElement, StatefulInteractiveElement, Styled, UniformListScrollHandle,
-    WeakEntity, div, ease_out_quint, img, px, uniform_list,
+    Animation, AnimationExt, AnyElement, App, Context, CursorStyle, InteractiveElement,
+    IntoElement, MouseButton, ParentElement, StatefulInteractiveElement, Styled,
+    UniformListScrollHandle, WeakEntity, canvas, div, ease_out_quint, img, point, px,
+    uniform_list,
 };
 use std::time::Duration;
 use swiftleaf::pdf::{OutlineItem, PdfDocument};
@@ -14,6 +15,7 @@ use super::{
     annotation::{OverlayData, overlay, text_overlay},
     controls::{progress_bar, tooltip_view},
     page_cache::{ImageKey, PageCache, RenderKey, THUMB_PREVIEW_SCALE, to_render_image},
+    progress::TrackBounds,
     root::Root,
 };
 
@@ -26,6 +28,13 @@ const SIDEBAR_PADDING: f32 = 12.0;
 const THUMB_GAP_Y: f32 = 10.0;
 const THUMB_FRAME_GAP: f32 = 4.0;
 const THUMB_MAX_H: f32 = 184.0;
+/// Thumbnail scrollbar geometry (mirrors the main progress scrollbar).
+const THUMB_ZONE_WIDTH: f32 = 10.0;
+const THUMB_TRACK_THIN: f32 = 4.0;
+const THUMB_TRACK_WIDE: f32 = 8.0;
+const THUMB_MIN_LEN: f32 = 24.0;
+/// Approximate rendered height of the muted page-number label.
+const THUMB_LABEL_H: f32 = 16.0;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SidebarTab {
@@ -46,6 +55,8 @@ pub struct SidebarData {
     pub thumb_scroll: UniformListScrollHandle,
     pub sidebar_width: f32,
     pub animate: bool,
+    pub thumb_track_bounds: TrackBounds,
+    pub thumb_scrollbar_active: bool,
 }
 
 pub fn render_sidebar(data: &SidebarData, tab: SidebarTab) -> impl IntoElement {
@@ -77,7 +88,7 @@ pub fn render_sidebar(data: &SidebarData, tab: SidebarTab) -> impl IntoElement {
             let active = data.active_page;
             let animate = data.animate;
             let thumb_max_w = data.sidebar_width - 2.0 * SIDEBAR_PADDING;
-            uniform_list("thumbnails", count, move |range, _window, cx| {
+            let list = uniform_list("thumbnails", count, move |range, _window, cx| {
                 range
                     .map(|index| {
                         thumbnail_item(
@@ -99,8 +110,61 @@ pub fn render_sidebar(data: &SidebarData, tab: SidebarTab) -> impl IntoElement {
             .track_scroll(&data.thumb_scroll)
             .flex_1()
             .px(px(SIDEBAR_PADDING))
-            .pt(px(SIDEBAR_PADDING))
-            .into_any_element()
+            .pt(px(SIDEBAR_PADDING));
+
+            // Self-drawn scrollbar on the right edge, mirroring the main
+            // reading-progress scrollbar (gpui paints none by itself).
+            let list: AnyElement = if count > 0 {
+                let scroll = data.thumb_scroll.0.borrow();
+                let viewport_h = scroll.base_handle.bounds().size.height.as_f32();
+                let offset_y = scroll.base_handle.offset().y.as_f32();
+                drop(scroll);
+                let (progress, thumb_len) = data
+                    .document
+                    .as_ref()
+                    .filter(|document| document.page_count() > 0)
+                    .map(|document| {
+                        let page = document.page(0);
+                        let item_h = thumbnail_display_size(
+                            page.width,
+                            page.height,
+                            rotation,
+                            thumb_max_w,
+                        )
+                        .1
+                            + 2.0
+                            + THUMB_FRAME_GAP
+                            + THUMB_LABEL_H
+                            + THUMB_GAP_Y;
+                        thumb_scrollbar_metrics(viewport_h, offset_y, count, item_h)
+                    })
+                    .unwrap_or((0.0, THUMB_MIN_LEN));
+                let thumb_top = (progress * (viewport_h - thumb_len).max(0.0)).max(0.0);
+                let wheel_root = data.root.clone();
+                let zone = thumbnail_scrollbar(
+                    data.root.clone(),
+                    data.thumb_track_bounds.clone(),
+                    data.thumb_scrollbar_active,
+                    palette,
+                    thumb_top,
+                    thumb_len,
+                );
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h(px(0.0))
+                    .flex()
+                    .flex_col()
+                    .on_scroll_wheel(move |_, _, cx| {
+                        let _ = wheel_root.update(cx, |_, cx| cx.notify());
+                    })
+                    .child(list)
+                    .child(zone)
+                    .into_any_element()
+            } else {
+                list.into_any_element()
+            };
+            list
         }
     };
 
@@ -375,14 +439,215 @@ fn thumbnail_item(
         .into_any_element()
 }
 
+/// Returns `(progress 0..1, thumb length px)` for the thumbnail scrollbar.
+fn thumb_scrollbar_metrics(
+    viewport_h: f32,
+    offset_y: f32,
+    count: usize,
+    item_h: f32,
+) -> (f32, f32) {
+    if viewport_h <= 0.0 || count == 0 || item_h <= 0.0 {
+        return (0.0, THUMB_MIN_LEN);
+    }
+    let total = item_h * count as f32;
+    let max_scroll = (total - viewport_h).max(0.0);
+    let progress = if max_scroll > 0.0 {
+        ((-offset_y) / max_scroll).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let visible_frac = (viewport_h / total).clamp(0.05, 1.0);
+    let thumb_len = (visible_frac * viewport_h).clamp(THUMB_MIN_LEN, viewport_h.max(THUMB_MIN_LEN));
+    (progress, thumb_len)
+}
+
+fn thumbnail_scrollbar(
+    root: WeakEntity<Root>,
+    track_bounds: TrackBounds,
+    active: bool,
+    palette: Palette,
+    thumb_top: f32,
+    thumb_len: f32,
+) -> AnyElement {
+    let track_width = if active {
+        THUMB_TRACK_WIDE
+    } else {
+        THUMB_TRACK_THIN
+    };
+    let track_right = px((THUMB_ZONE_WIDTH - track_width) / 2.0);
+    let capture = canvas(
+        {
+            let cell = track_bounds;
+            move |bounds, _, _| {
+                *cell.borrow_mut() = Some(bounds);
+                bounds
+            }
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .size_full();
+    div()
+        .id("thumb-scrollbar-zone")
+        .absolute()
+        .top_0()
+        .right_0()
+        .h_full()
+        .w(px(THUMB_ZONE_WIDTH))
+        .cursor(CursorStyle::PointingHand)
+        .block_mouse_except_scroll()
+        .on_mouse_down(MouseButton::Left, {
+            let root = root.clone();
+            move |event, _, cx| {
+                let _ = root.update(cx, |root, cx| {
+                    root.thumb_scrollbar_mouse_down(event.position.y.as_f32(), cx)
+                });
+            }
+        })
+        .on_mouse_move({
+            let root = root.clone();
+            move |event, _, cx| {
+                let _ = root.update(cx, |root, cx| {
+                    root.thumb_scrollbar_hover_move(event.position.y.as_f32(), cx)
+                });
+            }
+        })
+        .on_mouse_up(MouseButton::Left, {
+            let root = root.clone();
+            move |_, _, cx| {
+                let _ = root.update(cx, |root, cx| root.thumb_scrollbar_mouse_up(cx));
+            }
+        })
+        .on_hover({
+            let root = root.clone();
+            move |hovered, _, cx| {
+                let _ = root.update(cx, |root, cx| root.thumb_hover_end(&hovered, cx));
+            }
+        })
+        .child(capture)
+        .child(
+            div()
+                .absolute()
+                .top_0()
+                .right(track_right)
+                .w(px(track_width))
+                .h_full()
+                .rounded(px(track_width / 2.0))
+                .bg(palette.border),
+        )
+        .child(
+            div()
+                .absolute()
+                .right(track_right)
+                .top(px(thumb_top))
+                .w(px(track_width))
+                .h(px(thumb_len))
+                .rounded(px(track_width / 2.0))
+                .bg(palette.accent),
+        )
+        .into_any_element()
+}
+
+impl Root {
+    /// `(progress, max_scroll)` for the thumbnail scrollbar, mirroring the
+    /// main scrollbar's metrics. Uses the measured first item height, which
+    /// is how uniform_list lays out the whole list.
+    fn thumb_metrics(&self) -> Option<(f32, f32)> {
+        let document = self.document.as_ref()?;
+        let count = document.page_count();
+        if count == 0 {
+            return None;
+        }
+        let handle = self.thumb_scroll.0.borrow().base_handle.clone();
+        let viewport_h = handle.bounds().size.height.as_f32();
+        if viewport_h <= 0.0 {
+            return None;
+        }
+
+        let page = document.page(0);
+        let thumb_max_w = self.settings.thumbnail_width() - 2.0 * SIDEBAR_PADDING;
+        let item_h = thumbnail_display_size(page.width, page.height, self.rotation, thumb_max_w).1
+            + 2.0
+            + THUMB_FRAME_GAP
+            + THUMB_LABEL_H
+            + THUMB_GAP_Y;
+        let total = item_h * count as f32;
+        let max_scroll = (total - viewport_h).max(0.0);
+        Some((viewport_h, max_scroll))
+    }
+
+    fn thumb_ratio_at(&self, y: f32) -> f32 {
+        let bounds = self.thumb_track_bounds.borrow();
+        let Some(bounds) = *bounds else {
+            return 0.0;
+        };
+        let track_h = bounds.size.height.as_f32();
+        if track_h <= 0.0 {
+            return 0.0;
+        }
+        ((y - bounds.origin.y.as_f32()) / track_h).clamp(0.0, 1.0)
+    }
+
+    pub(crate) fn thumb_scrollbar_apply(&mut self, ratio: f32, cx: &mut Context<Self>) {
+        let Some((_, max_scroll)) = self.thumb_metrics() else {
+            return;
+        };
+        let scroll_top = ratio * max_scroll;
+        self.thumb_scroll
+            .0
+            .borrow()
+            .base_handle
+            .set_offset(point(px(0.0), px(-scroll_top)));
+        cx.notify();
+    }
+
+    pub(crate) fn thumb_scrollbar_mouse_down(&mut self, y: f32, cx: &mut Context<Self>) {
+        if self.thumb_metrics().is_none() {
+            return;
+        }
+        let ratio = self.thumb_ratio_at(y);
+        self.thumb_scrollbar_drag = true;
+        self.thumb_scrollbar_hover = Some(ratio);
+        self.thumb_scrollbar_apply(ratio, cx);
+    }
+
+    pub(crate) fn thumb_scrollbar_hover_move(&mut self, y: f32, cx: &mut Context<Self>) {
+        let ratio = self.thumb_ratio_at(y);
+        if self.thumb_scrollbar_drag {
+            self.thumb_scrollbar_apply(ratio, cx);
+        }
+        if self.thumb_scrollbar_hover != Some(ratio) {
+            self.thumb_scrollbar_hover = Some(ratio);
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn thumb_scrollbar_mouse_up(&mut self, cx: &mut Context<Self>) {
+        self.thumb_drag_end(cx);
+    }
+
+    pub(crate) fn thumb_drag_end(&mut self, cx: &mut Context<Self>) {
+        if self.thumb_scrollbar_drag {
+            self.thumb_scrollbar_drag = false;
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn thumb_hover_end(&mut self, hovered: &bool, cx: &mut Context<Self>) {
+        if !*hovered && !self.thumb_scrollbar_drag && self.thumb_scrollbar_hover.take().is_some() {
+            cx.notify();
+        }
+    }
+}
+
+
 fn cached_image(
     cache: &mut PageCache,
     key: RenderKey,
     image_key: ImageKey,
     rotation: usize,
     filter: u16,
-) -> Option<Arc<gpui::RenderImage>> {
-    if let Some(image) = cache.image(image_key) {
+) -> Option<Arc<gpui::RenderImage>> {    if let Some(image) = cache.image(image_key) {
         return Some(image);
     }
     let raw = cache.raw(key)?;

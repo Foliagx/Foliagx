@@ -181,6 +181,11 @@ pub struct Root {
     pub(crate) settings_panel_locked: Option<f32>,
     pub(crate) settings_panel_anim: Option<(f32, f32, u64)>,
     pub(crate) settings_panel_anim_epoch: u64,
+    /// Thumbnail sidebar scrollbar: mirrors the main scrollbar's
+    /// hover/drag/apply pattern from progress.rs.
+    pub(crate) thumb_track_bounds: TrackBounds,
+    pub(crate) thumb_scrollbar_drag: bool,
+    pub(crate) thumb_scrollbar_hover: Option<f32>,
 }
 
 impl Root {
@@ -351,6 +356,9 @@ impl Root {
             settings_panel_locked: None,
             settings_panel_anim: None,
             settings_panel_anim_epoch: 0,
+            thumb_track_bounds: Rc::new(RefCell::new(None)),
+            thumb_scrollbar_drag: false,
+            thumb_scrollbar_hover: None,
         };
         root.spawn_settings_watcher(cx);
         root
@@ -575,7 +583,9 @@ impl Render for Root {
             .on_drop::<ExternalPaths>(cx.listener(Self::on_drop))
             .on_mouse_move(cx.listener(|root, event: &MouseMoveEvent, window, cx| {
                 root.update_toolbar_reveal(event.position.y.into(), window, cx);
-                if root.slider_drag.is_some() {
+                if root.thumb_scrollbar_drag {
+                    root.thumb_scrollbar_hover_move(event.position.y.as_f32(), cx);
+                } else if root.slider_drag.is_some() {
                     root.slider_drag_move(event.position.x, cx);
                 } else if root.scrollbar_drag {
                     root.scrollbar_drag_move(event, cx);
@@ -586,6 +596,7 @@ impl Render for Root {
             .on_mouse_up(
                 MouseButton::Left,
                 cx.listener(|root, _: &MouseUpEvent, _, cx| {
+                    root.thumb_drag_end(cx);
                     root.slider_drag_end(cx);
                     root.scrollbar_drag_end(cx);
                     root.info_drag_end(cx);
@@ -594,6 +605,7 @@ impl Render for Root {
             .on_mouse_up_out(
                 MouseButton::Left,
                 cx.listener(|root, _: &MouseUpEvent, _, cx| {
+                    root.thumb_drag_end(cx);
                     root.slider_drag_end(cx);
                     root.scrollbar_drag_end(cx);
                     root.info_drag_end(cx);
@@ -768,6 +780,9 @@ impl Render for Root {
                 thumb_scroll: self.thumb_scroll.clone(),
                 sidebar_width: self.settings.thumbnail_width(),
                 animate: self.settings.animations,
+                thumb_track_bounds: self.thumb_track_bounds.clone(),
+                thumb_scrollbar_active: self.thumb_scrollbar_drag
+                    || self.thumb_scrollbar_hover.is_some(),
             };
             let sidebar_visible = self.show_sidebar;
             let sidebar_el: Option<gpui::AnyElement> = if sidebar_visible
