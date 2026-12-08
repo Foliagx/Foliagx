@@ -462,6 +462,8 @@ impl Root {
 
     /// Continuous PDF content filter drag (0.0 = original, 1.0 = inverted).
     /// Only the rendered pages change — the app chrome keeps its theme.
+    /// The tint applies live while the bar is dragged; the quantized cache
+    /// key converts cached raw pages cheaply per tick.
     pub(crate) fn set_appearance(&mut self, t: f32, cx: &mut Context<Self>) {
         self.apply_appearance(t, true, cx);
     }
@@ -473,8 +475,9 @@ impl Root {
         if (next - self.appearance).abs() > 0.002 {
             self.appearance = next;
             self.settings.appearance = Some(next);
+            // Pages re-tint while the bar moves, not only on release.
+            self.filter_appearance = next;
             if self.slider_drag.is_none() {
-                self.filter_appearance = next;
                 self.save_settings();
             }
             if sync_field {
