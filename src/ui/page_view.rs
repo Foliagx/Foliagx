@@ -21,7 +21,9 @@ pub struct SelectionRect {
     pub end: gpui::Point<gpui::Pixels>,
 }
 
-const RENDER_RADIUS: usize = 6;
+/// How far from the focused page a still-unrendered page may sit and still
+/// get a render kicked off when it becomes visible (e.g. after a page jump).
+const RENDER_RADIUS: usize = 12;
 
 #[derive(Clone)]
 pub struct PageViewData {

@@ -146,7 +146,12 @@ pub struct PdfDocument {
     metadata_dirty: Arc<AtomicBool>,
 }
 
-const RENDER_RADIUS: usize = 3;
+/// Requests further than this many pages from the view focus are dropped
+/// instead of rendered. Must stay well above the UI prefetch radius — with a
+/// tight radius every prefetched page was discarded and only re-rendered
+/// once the user actually scrolled to it, which made paging feel seconds
+/// slow.
+const CANCEL_RADIUS: usize = 16;
 const CACHE_RESET_INTERVAL: usize = 64;
 
 const _: fn() = || {
@@ -531,7 +536,7 @@ fn run_renderer(
             }
         };
         let focus_page = focus.load(Ordering::Relaxed);
-        if request.cancellable && request.index.abs_diff(focus_page) > RENDER_RADIUS {
+        if request.cancellable && request.index.abs_diff(focus_page) > CANCEL_RADIUS {
             let _ = request.reply.send(Ok(None));
             continue;
         }

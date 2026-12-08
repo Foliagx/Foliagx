@@ -91,7 +91,28 @@ impl Root {
                 }
             }
             drop(guard);
-            let _ = weak.update(app, |_, cx| cx.notify());
+            // Coalesce completion repaints: a prefetch burst finishes one
+            // page at a time and repainting the whole window per page stalls
+            // the frame loop. One repaint per 60ms window shows everything.
+            let _ = weak.update(app, |root, cx| root.schedule_render_notify(cx));
+        })
+        .detach();
+    }
+
+    /// Repaint at most once per 60ms while a prefetch burst completes.
+    pub(crate) fn schedule_render_notify(&mut self, cx: &mut Context<Self>) {
+        self.render_notify_epoch = self.render_notify_epoch.wrapping_add(1);
+        let epoch = self.render_notify_epoch;
+        let weak = cx.weak_entity();
+        cx.spawn(async move |_, app| {
+            app.background_executor()
+                .timer(Duration::from_millis(60))
+                .await;
+            let _ = weak.update(app, |root, cx| {
+                if root.render_notify_epoch == epoch {
+                    cx.notify();
+                }
+            });
         })
         .detach();
     }
@@ -348,14 +369,18 @@ impl Root {
         pages.sort_by_key(|page| (page.abs_diff(current), *page));
         let rotation = self.rotation;
         let filter = super::page_cache::filter_key(self.appearance);
+        let scale = self.render_scale();
         for index in pages {
-            let key = RenderKey::new(index, self.render_scale());
-            // The fast low-res render is queued first so flipping through
-            // pages always shows content within a frame, then the full
-            // render replaces it. `ensure_rendered` deduplicates via the
-            // pending set, so completed previews cost nothing.
-            let preview_key = RenderKey::new(index, PREVIEW_SCALE);
-            self.ensure_rendered(index, preview_key, rotation, filter, false, cx);
+            let key = RenderKey::new(index, scale);
+            if index.abs_diff(current) > 1 {
+                // Far pages paint a fast low-res copy first so flipping
+                // through shows content within a frame; the full render
+                // follows behind it. The current page and its neighbours go
+                // straight to full quality so they never wait behind a
+                // queue of preview requests.
+                let preview_key = RenderKey::new(index, PREVIEW_SCALE);
+                self.ensure_rendered(index, preview_key, rotation, filter, false, cx);
+            }
             self.ensure_rendered(index, key, rotation, filter, true, cx);
         }
     }
