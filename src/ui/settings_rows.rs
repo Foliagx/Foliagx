@@ -36,21 +36,45 @@ impl Root {
             .flex()
             .flex_col()
             .overflow_scroll()
+            .gap(px(14.0))
             .px(px(8.0));
+        // Keybindings, plugins and about render their own section cards;
+        // every other category's rows are wrapped in one here so the text
+        // never touches the card edges.
+        let push_rows = |mut content: gpui::Stateful<gpui::Div>,
+                         category,
+                         rows: Vec<AnyElement>|
+         -> gpui::Stateful<gpui::Div> {
+            if rows.is_empty() {
+                return content;
+            }
+            if matches!(
+                category,
+                SettingsCategory::Keybindings
+                    | SettingsCategory::Plugins
+                    | SettingsCategory::About
+            ) {
+                let mut wrapper = div().flex().flex_col();
+                for row in rows {
+                    wrapper = wrapper.child(row);
+                }
+                content.child(wrapper)
+            } else {
+                let mut card = section_shell(category.label(), palette);
+                for row in rows {
+                    card = card.child(row);
+                }
+                content.child(card)
+            }
+        };
         if searching {
             for category in CATEGORIES {
                 let rows = self.category_rows(category, cx, palette, &query);
-                if !rows.is_empty() {
-                    content = content.child(section_shell(category.label(), palette));
-                    for row in rows {
-                        content = content.child(row);
-                    }
-                }
+                content = push_rows(content, category, rows);
             }
         } else {
-            for row in self.category_rows(active, cx, palette, "") {
-                content = content.child(row);
-            }
+            let rows = self.category_rows(active, cx, palette, "");
+            content = push_rows(content, active, rows);
         }
 
         let content = content.with_animation(

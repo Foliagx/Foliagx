@@ -27,15 +27,24 @@ fn animation() -> Animation {
     Animation::new(Duration::from_millis(ANIMATION_MS)).with_easing(ease_out_quint())
 }
 
+/// A macOS System Settings style group: a rounded surface card with inner
+/// padding, its muted title inside the card. Rows appended by callers stay
+/// clear of the card edges instead of touching the border.
 pub fn section_shell(title: &'static str, palette: Palette) -> gpui::Stateful<gpui::Div> {
     div()
         .id(format!("section-{title}"))
         .w_full()
         .flex()
         .flex_col()
+        .bg(palette.surface)
+        .border_1()
+        .border_color(palette.border)
+        .rounded(px(10.0))
+        .px(px(14.0))
+        .py(px(10.0))
         .child(
             div()
-                .pb(px(4.0))
+                .pb(px(6.0))
                 .text_xs()
                 .text_color(palette.muted)
                 .child(title),
