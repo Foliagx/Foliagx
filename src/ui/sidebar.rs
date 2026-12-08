@@ -1,13 +1,14 @@
 use std::sync::{Arc, Mutex};
 
 use gpui::{
-    AnyElement, App, CursorStyle, InteractiveElement, IntoElement, MouseButton, ParentElement,
-    StatefulInteractiveElement, Styled, UniformListScrollHandle, WeakEntity, div, img, px,
-    uniform_list,
+    Animation, AnimationExt, AnyElement, App, CursorStyle, InteractiveElement, IntoElement,
+    MouseButton, ParentElement, StatefulInteractiveElement, Styled, UniformListScrollHandle,
+    WeakEntity, div, ease_out_quint, img, px, uniform_list,
 };
+use std::time::Duration;
 use swiftleaf::pdf::{OutlineItem, PdfDocument};
 
-use crate::theme::{Palette, Theme};
+use crate::theme::Palette;
 
 use super::{
     annotation::{OverlayData, overlay, text_overlay},
@@ -38,7 +39,8 @@ pub struct SidebarData {
     pub document: Option<Arc<PdfDocument>>,
     pub cache: Arc<Mutex<PageCache>>,
     pub palette: Palette,
-    pub theme: Theme,
+    /// PDF content filter fraction (0 = original, 1000 = inverted).
+    pub filter: u16,
     pub rotation: usize,
     pub active_page: usize,
     pub thumb_scroll: UniformListScrollHandle,
@@ -52,7 +54,7 @@ pub fn render_sidebar(data: &SidebarData, tab: SidebarTab) -> impl IntoElement {
     let outline = data
         .document
         .as_ref()
-        .map(|doc| doc.outline().to_vec())
+        .map(|doc| doc.outline_snapshot())
         .unwrap_or_default();
 
     let body: AnyElement = match tab {
@@ -69,7 +71,7 @@ pub fn render_sidebar(data: &SidebarData, tab: SidebarTab) -> impl IntoElement {
             let doc = data.document.clone();
             let cache = data.cache.clone();
             let rotation = data.rotation;
-            let theme = data.theme;
+            let filter = data.filter;
             let thumb_palette = data.palette;
             let thumb_root = data.root.clone();
             let active = data.active_page;
@@ -84,7 +86,7 @@ pub fn render_sidebar(data: &SidebarData, tab: SidebarTab) -> impl IntoElement {
                             &doc,
                             &cache,
                             rotation,
-                            theme,
+                            filter,
                             thumb_palette,
                             &thumb_root,
                             thumb_max_w,
@@ -102,12 +104,24 @@ pub fn render_sidebar(data: &SidebarData, tab: SidebarTab) -> impl IntoElement {
         }
     };
 
-    div()
+    let body: AnyElement = div()
+        .flex_1()
+        .min_h(px(0.0))
+        .flex()
+        .flex_col()
+        .child(body)
+        .with_animation(
+            format!("sidebar-body-{:?}", tab),
+            Animation::new(Duration::from_millis(160)).with_easing(ease_out_quint()),
+            |el, delta| el.opacity(delta).mt(px((1.0 - delta) * 6.0)),
+        )
+        .into_any_element();
+
+    let panel = div()
         .w(px(data.sidebar_width))
         .h_full()
         .flex()
         .flex_col()
-        .bg(palette.panel)
         .border_r_1()
         .border_color(palette.border)
         .child(
@@ -136,7 +150,12 @@ pub fn render_sidebar(data: &SidebarData, tab: SidebarTab) -> impl IntoElement {
                     root.clone(),
                 )),
         )
-        .child(body)
+        .child(body);
+    if palette.is_translucent() {
+        panel
+    } else {
+        panel.bg(palette.panel)
+    }
 }
 
 fn tab_button(
@@ -149,7 +168,7 @@ fn tab_button(
 ) -> impl IntoElement {
     let selected = tab == active;
     let color = if selected {
-        palette.accent
+        palette.on_selected
     } else {
         palette.muted
     };
@@ -164,15 +183,15 @@ fn tab_button(
         .flex()
         .items_center()
         .justify_center()
-        .rounded(px(4.0))
+        .rounded(px(6.0))
         .bg(if selected {
-            palette.selection
+            palette.selected
         } else {
             gpui::rgba(0x00000000)
         })
         .hover(move |style| {
             if selected {
-                style.bg(palette.highlight)
+                style.bg(palette.active_overlay)
             } else {
                 style.bg(palette.hover_overlay)
             }
@@ -199,7 +218,7 @@ fn thumbnail_item(
     document: &Option<Arc<PdfDocument>>,
     cache: &Arc<Mutex<PageCache>>,
     rotation: usize,
-    theme: Theme,
+    filter: u16,
     palette: Palette,
     root: &WeakEntity<Root>,
     thumb_max_w: f32,
@@ -211,14 +230,15 @@ fn thumbnail_item(
     };
 
     let key = RenderKey::new(index, THUMB_SCALE);
-    let image_key = ImageKey::new(key, rotation, theme);
+    let image_key = ImageKey::new(key, rotation, filter);
     let preview_key = RenderKey::new(index, THUMB_PREVIEW_SCALE);
-    let preview_image_key = ImageKey::new(preview_key, rotation, theme);
+    let preview_image_key = ImageKey::new(preview_key, rotation, filter);
     let mut cache = cache.lock().expect("page cache lock");
-    let image = cached_image(&mut cache, key, image_key, rotation, theme);
+    let image = cached_image(&mut cache, key, image_key, rotation, filter);
     let preview = if image.is_none() {
-        let cached = cache.thumb_preview(index, rotation, theme);
-        cached.or_else(|| cached_image(&mut cache, preview_key, preview_image_key, rotation, theme))
+        let cached = cache.thumb_preview(index, rotation, filter);
+        cached
+            .or_else(|| cached_image(&mut cache, preview_key, preview_image_key, rotation, filter))
     } else {
         None
     };
@@ -229,10 +249,10 @@ fn thumbnail_item(
         let root = root.clone();
         let _ = root.update(cx, |root, cx| {
             if needs_preview {
-                root.ensure_rendered(index, preview_key, rotation, theme, false, cx);
+                root.ensure_rendered(index, preview_key, rotation, filter, false, cx);
             }
             if needs_full {
-                root.ensure_rendered(index, key, rotation, theme, false, cx);
+                root.ensure_rendered(index, key, rotation, filter, false, cx);
             }
         });
     }
@@ -327,7 +347,7 @@ fn thumbnail_item(
         .flex_col()
         .items_center()
         .justify_center()
-        .rounded(px(4.0))
+        .rounded(px(6.0))
         .cursor(CursorStyle::PointingHand)
         .hover(move |style| style.bg(palette.hover_overlay))
         .active(move |style| style.bg(palette.active_overlay))
@@ -357,13 +377,13 @@ fn cached_image(
     key: RenderKey,
     image_key: ImageKey,
     rotation: usize,
-    theme: Theme,
+    filter: u16,
 ) -> Option<Arc<gpui::RenderImage>> {
     if let Some(image) = cache.image(image_key) {
         return Some(image);
     }
     let raw = cache.raw(key)?;
-    let image = to_render_image(&raw, rotation, theme);
+    let image = to_render_image(&raw, rotation, filter);
     cache.insert_image(image_key, image.clone());
     Some(image)
 }
@@ -396,7 +416,7 @@ fn outline_rows(items: &[OutlineItem], depth: usize, data: &SidebarData) -> Vec<
             .w_full()
             .px(px(10.0 + 16.0 * depth as f32))
             .py(px(8.0))
-            .rounded(px(4.0))
+            .rounded(px(6.0))
             .text_sm()
             .truncate()
             .bg(if active {

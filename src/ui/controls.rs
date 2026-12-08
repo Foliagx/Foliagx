@@ -19,7 +19,7 @@ pub type BoundsCell = Rc<RefCell<Option<Bounds<Pixels>>>>;
 
 type SelectHandler = Rc<dyn Fn(&mut Root, &'static str, &mut Window, &mut Context<Root>)>;
 
-const SLIDER_WIDTH: f32 = 140.0;
+pub(crate) const APPEARANCE_BAR_WIDTH: f32 = 96.0;
 const SLIDER_THUMB: f32 = 12.0;
 const ANIMATION_MS: u64 = 160;
 
@@ -88,7 +88,14 @@ pub fn toggle_switch(on: bool, palette: Palette, animate: bool) -> impl IntoElem
         .w(px(11.0))
         .h(px(11.0))
         .rounded(px(5.5))
-        .bg(if on { palette.panel } else { palette.muted });
+        // macOS style: the knob is always white with a soft shadow.
+        .bg(gpui::rgba(0xffffffff))
+        .shadow(vec![gpui::BoxShadow {
+            color: gpui::hsla(0.0, 0.0, 0.0, 0.25),
+            offset: gpui::point(px(0.0), px(1.0)),
+            blur_radius: px(2.0),
+            spread_radius: px(0.0),
+        }]);
     let knob: gpui::AnyElement = if animate {
         knob.with_animation(
             ("toggle-knob", if on { 1_u64 } else { 0_u64 }),
@@ -107,9 +114,13 @@ pub fn toggle_switch(on: bool, palette: Palette, animate: bool) -> impl IntoElem
         .h(px(16.0))
         .rounded(px(8.0))
         .relative()
-        .bg(if on { palette.accent } else { palette.surface })
+        .bg(if on {
+            palette.selected
+        } else {
+            palette.surface
+        })
         .border_1()
-        .border_color(if on { palette.accent } else { palette.border })
+        .border_color(if on { palette.selected } else { palette.border })
         .child(knob)
 }
 
@@ -153,9 +164,13 @@ pub fn select_button(
         .items_center()
         .justify_between()
         .gap(px(6.0))
-        .rounded(px(4.0))
+        .rounded(px(5.0))
         .border_1()
-        .border_color(if open { palette.accent } else { palette.border })
+        .border_color(if open {
+            palette.selected
+        } else {
+            palette.border
+        })
         .bg(palette.surface)
         .hover(move |style| style.bg(palette.hover_overlay))
         .cursor(CursorStyle::PointingHand)
@@ -233,17 +248,7 @@ pub fn select_menu(
         );
         container = container.child(menu);
     }
-    if animate {
-        container
-            .with_animation(
-                format!("select-{id}-{open}"),
-                Animation::new(Duration::from_millis(140)).with_easing(ease_out_quint()),
-                |el, delta| el.opacity(0.65 + 0.35 * delta),
-            )
-            .into_any_element()
-    } else {
-        container.into_any_element()
-    }
+    container.into_any_element()
 }
 
 struct TooltipView {
@@ -253,15 +258,24 @@ struct TooltipView {
 
 impl Render for TooltipView {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        // Tooltips may carry a shortcut after a " · " separator; it is
+        // rendered as inert keycaps, the way macOS menus show shortcuts.
+        let (name, keys) = match self.label.split_once(" \u{b7} ") {
+            Some((name, keys)) => (name.to_string(), Some(keys.to_string())),
+            None => (self.label.to_string(), None),
+        };
         div()
             .px(px(8.0))
-            .py(px(4.0))
+            .py(px(5.0))
+            .flex()
+            .flex_col()
+            .gap(px(4.0))
             .text_xs()
             .text_color(self.palette.text)
-            .bg(self.palette.panel)
+            .bg(self.palette.opaque_panel())
             .border_1()
             .border_color(self.palette.border)
-            .rounded(px(4.0))
+            .rounded(px(6.0))
             .shadow(vec![BoxShadow {
                 color: hsla(0.0, 0.0, 0.0, 0.28),
                 offset: point(px(0.0), px(4.0)),
@@ -269,7 +283,8 @@ impl Render for TooltipView {
                 spread_radius: px(0.0),
             }])
             .whitespace_nowrap()
-            .child(self.label.clone())
+            .child(name)
+            .children(keys.map(|keys| super::menu::keycaps(&keys, self.palette)))
     }
 }
 
@@ -287,14 +302,15 @@ pub fn slider(
     fraction: f32,
     palette: Palette,
     bounds_cell: BoundsCell,
+    width: f32,
 ) -> impl IntoElement {
     let fraction = fraction.clamp(0.0, 1.0);
-    let inner = SLIDER_WIDTH - 2.0;
+    let inner = width - 2.0;
     let travel = inner - SLIDER_THUMB;
     let canvas_cell = bounds_cell.clone();
     div()
         .id(format!("slider-{}", kind.id()))
-        .w(px(SLIDER_WIDTH))
+        .w(px(width))
         .h(px(18.0))
         .flex()
         .items_center()
@@ -401,6 +417,7 @@ pub fn slider_value_label(value: &str, palette: Palette) -> impl IntoElement {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SliderKind {
+    Appearance,
     Opacity,
     ThumbnailWidth,
 }
@@ -408,6 +425,7 @@ pub enum SliderKind {
 impl SliderKind {
     pub fn id(self) -> &'static str {
         match self {
+            Self::Appearance => "appearance",
             Self::Opacity => "opacity",
             Self::ThumbnailWidth => "thumbnail-width",
         }

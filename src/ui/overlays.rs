@@ -23,10 +23,10 @@ impl Root {
             .flex()
             .items_center()
             .gap(px(4.0))
-            .bg(palette.panel)
+            .bg(palette.opaque_panel())
             .border_1()
             .border_color(palette.border)
-            .rounded(px(4.0))
+            .rounded(px(8.0))
             .occlude()
             .child(
                 div()
@@ -59,7 +59,7 @@ impl Root {
                 .with_animation(
                     "search-popover",
                     Animation::new(Duration::from_millis(150)).with_easing(ease_out_quint()),
-                    |el, delta| el.opacity(delta).mt(px((1.0 - delta) * -4.0)),
+                    |el, delta| el.mt(px((1.0 - delta) * -4.0)),
                 )
                 .into_any_element()
         } else {
@@ -88,7 +88,7 @@ impl Root {
             .flex()
             .items_center()
             .gap(px(8.0))
-            .rounded(px(4.0))
+            .rounded(px(6.0))
             .border_1()
             .border_color(palette.border)
             .text_sm()
@@ -130,7 +130,7 @@ impl Root {
                             .flex()
                             .items_center()
                             .justify_center()
-                            .rounded(px(4.0))
+                            .rounded(px(6.0))
                             .border_1()
                             .border_color(palette.border)
                             .bg(palette.panel)
@@ -161,7 +161,7 @@ impl Root {
                     .items_center()
                     .gap(px(8.0))
                     .px(px(10.0))
-                    .rounded(px(4.0))
+                    .rounded(px(6.0))
                     .border_1()
                     .border_color(palette.border)
                     .bg(palette.panel)
@@ -194,7 +194,7 @@ impl Root {
                     .flex()
                     .flex_col()
                     .overflow_scroll()
-                    .rounded(px(4.0))
+                    .rounded(px(6.0))
                     .border_1()
                     .border_color(palette.border)
                     .bg(palette.panel);
@@ -321,10 +321,10 @@ impl Root {
             .max_h(px(360.0))
             .overflow_scroll()
             .p(px(4.0))
-            .bg(palette.panel)
+            .bg(palette.opaque_panel())
             .border_1()
             .border_color(palette.border)
-            .rounded(px(4.0))
+            .rounded(px(8.0))
             .occlude();
         for path in paths {
             let root = weak.clone();
@@ -336,7 +336,7 @@ impl Root {
                     .px(px(8.0))
                     .py(px(6.0))
                     .text_sm()
-                    .rounded(px(4.0))
+                    .rounded(px(6.0))
                     .truncate()
                     .cursor(CursorStyle::PointingHand)
                     .hover(move |style| style.bg(palette.hover_overlay))
@@ -350,7 +350,16 @@ impl Root {
                     .child(label),
             );
         }
-        menu
+        if self.settings.animations {
+            menu.with_animation(
+                "recent-menu",
+                Animation::new(Duration::from_millis(140)).with_easing(ease_out_quint()),
+                |el, delta| el.mt(px((1.0 - delta) * -4.0)),
+            )
+            .into_any_element()
+        } else {
+            menu.into_any_element()
+        }
     }
 
     pub(super) fn password_modal(
@@ -361,7 +370,7 @@ impl Root {
         let weak = cx.weak_entity();
         let field = cx.listener(Self::confirm_password);
         let cancel = weak.clone();
-        div()
+        let modal = div()
             .id("password-modal")
             .absolute()
             .inset_0()
@@ -380,11 +389,11 @@ impl Root {
                     .bg(palette.panel)
                     .border_1()
                     .border_color(palette.border)
-                    .rounded(px(4.0))
+                    .rounded(px(10.0))
                     .shadow(vec![gpui::BoxShadow {
                         color: gpui::hsla(0.0, 0.0, 0.0, 0.3),
-                        offset: gpui::point(px(0.0), px(8.0)),
-                        blur_radius: px(24.0),
+                        offset: gpui::point(px(0.0), px(12.0)),
+                        blur_radius: px(36.0),
                         spread_radius: px(0.0),
                     }])
                     .child(
@@ -399,6 +408,7 @@ impl Root {
                             .h(px(30.0))
                             .key_context("PasswordField")
                             .on_action(field)
+                            .on_action(cx.listener(Self::cancel_password))
                             .child(self.password_field.clone()),
                     )
                     .child(
@@ -431,6 +441,17 @@ impl Root {
                                 },
                             )),
                     ),
-            )
+            );
+        if self.settings.animations {
+            modal
+                .with_animation(
+                    "password-modal",
+                    Animation::new(Duration::from_millis(140)).with_easing(ease_out_quint()),
+                    |el, delta| el.opacity(delta),
+                )
+                .into_any_element()
+        } else {
+            modal.into_any_element()
+        }
     }
 }

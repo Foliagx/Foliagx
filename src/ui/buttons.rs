@@ -38,7 +38,7 @@ fn base_button(
         .flex()
         .items_center()
         .justify_center()
-        .rounded(px(4.0))
+        .rounded(px(6.0))
         .cursor(CursorStyle::PointingHand)
         .occlude()
         .opacity(if disabled { 0.45 } else { 1.0 })
@@ -90,7 +90,7 @@ pub fn icon_button(
     action: impl Fn(&mut Root, &mut Window, &mut Context<Root>) + 'static,
 ) -> impl IntoElement {
     let color = if selected {
-        palette.accent
+        palette.on_selected
     } else {
         palette.text
     };
@@ -99,14 +99,14 @@ pub fn icon_button(
         BUTTON,
         disabled,
         if selected {
-            palette.highlight.into()
+            palette.active_overlay.into()
         } else {
             palette.hover_overlay.into()
         },
         palette,
     )
     .bg(if selected {
-        palette.selection
+        palette.selected
     } else {
         rgba(0x00000000)
     });
@@ -132,7 +132,7 @@ pub fn menu_button(
     tooltip: &'static str,
 ) -> impl IntoElement {
     let color = if selected {
-        palette.accent
+        palette.on_selected
     } else {
         palette.text
     };
@@ -141,14 +141,14 @@ pub fn menu_button(
         BUTTON,
         disabled,
         if selected {
-            palette.highlight.into()
+            palette.active_overlay.into()
         } else {
             palette.hover_overlay.into()
         },
         palette,
     )
     .bg(if selected {
-        palette.selection
+        palette.selected
     } else {
         rgba(0x00000000)
     })
@@ -214,7 +214,7 @@ pub fn text_button(
         .flex()
         .items_center()
         .justify_center()
-        .rounded(px(4.0))
+        .rounded(px(6.0))
         .text_sm()
         .text_color(palette.text)
         .cursor(CursorStyle::PointingHand)
@@ -260,7 +260,7 @@ pub fn window_control(
         .flex()
         .items_center()
         .justify_center()
-        .rounded(px(4.0))
+        .rounded(px(6.0))
         .cursor(CursorStyle::PointingHand)
         .occlude()
         .text_color(palette.muted)

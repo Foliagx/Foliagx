@@ -24,11 +24,11 @@ pub fn toolbar(root: WeakEntity<Root>, state: &AnnotationState, palette: Palette
         .bg(palette.panel)
         .border_1()
         .border_color(palette.border)
-        .rounded(px(4.0))
+        .rounded(px(8.0))
         .shadow(vec![gpui::BoxShadow {
             color: rgba(0x00000055).into(),
-            offset: point(px(0.0), px(4.0)),
-            blur_radius: px(14.0),
+            offset: point(px(0.0), px(10.0)),
+            blur_radius: px(28.0),
             spread_radius: px(0.0),
         }]);
     for tool in AnnotationTool::ALL {
@@ -59,7 +59,7 @@ pub fn toolbar(root: WeakEntity<Root>, state: &AnnotationState, palette: Palette
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded(px(4.0))
+                .rounded(px(6.0))
                 .cursor(CursorStyle::PointingHand)
                 .hover(move |style| style.bg(palette.hover_overlay))
                 .child(
@@ -95,7 +95,7 @@ pub fn toolbar(root: WeakEntity<Root>, state: &AnnotationState, palette: Palette
                     .flex()
                     .items_center()
                     .justify_center()
-                    .rounded(px(4.0))
+                    .rounded(px(6.0))
                     .cursor(CursorStyle::PointingHand)
                     .hover(move |style| style.bg(palette.hover_overlay))
                     .child(div().w(px(12.0)).h(px(width.max(1.0))).rounded(px(1.0)).bg(
@@ -143,7 +143,7 @@ pub fn toolbar(root: WeakEntity<Root>, state: &AnnotationState, palette: Palette
             .px(px(10.0))
             .flex()
             .items_center()
-            .rounded(px(4.0))
+            .rounded(px(6.0))
             .cursor(CursorStyle::PointingHand)
             .text_sm()
             .text_color(palette.text)
@@ -175,7 +175,7 @@ pub fn text_input_panel(field: impl IntoElement, palette: Palette) -> AnyElement
                 .bg(palette.panel)
                 .border_1()
                 .border_color(palette.border)
-                .rounded(px(4.0))
+                .rounded(px(6.0))
                 .shadow(vec![gpui::BoxShadow {
                     color: rgba(0x00000066).into(),
                     offset: point(px(0.0), px(6.0)),

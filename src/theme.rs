@@ -13,11 +13,12 @@ pub enum Theme {
 }
 
 impl Theme {
-    pub fn cycle(self) -> Self {
+    /// Continuous position of this theme on the light-to-dark scale, used as
+    /// the fallback PDF filter value for settings without an explicit one.
+    pub fn appearance(self) -> f32 {
         match self {
-            Self::Dark => Self::Light,
-            Self::Light => Self::Contrast,
-            Self::Contrast => Self::Dark,
+            Self::Light => 0.0,
+            Self::Dark | Self::Contrast => 1.0,
         }
     }
 
@@ -53,9 +54,10 @@ impl Theme {
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum Vibrancy {
-    #[default]
     Opaque,
-    Transparent,
+    /// Frosted glass. This is the shipped default; full transparency is
+    /// deliberately not offered because chrome becomes unreadable.
+    #[default]
     Blurred,
     Mica,
 }
@@ -63,8 +65,7 @@ pub enum Vibrancy {
 impl Vibrancy {
     pub fn cycle(self) -> Self {
         match self {
-            Self::Opaque => Self::Transparent,
-            Self::Transparent => Self::Blurred,
+            Self::Opaque => Self::Blurred,
             Self::Blurred => Self::Mica,
             Self::Mica => Self::Opaque,
         }
@@ -77,7 +78,6 @@ impl Vibrancy {
     pub fn id(self) -> &'static str {
         match self {
             Self::Opaque => "opaque",
-            Self::Transparent => "transparent",
             Self::Blurred => "blurred",
             Self::Mica => "mica",
         }
@@ -85,8 +85,9 @@ impl Vibrancy {
 
     pub fn from_id(id: &str) -> Option<Self> {
         match id {
-            "transparent" => Some(Self::Transparent),
-            "blurred" => Some(Self::Blurred),
+            // "transparent" predates the no-full-transparency rule; degrade it
+            // to frosted glass instead of allowing an unreadable window.
+            "transparent" | "blurred" => Some(Self::Blurred),
             "mica" => Some(Self::Mica),
             "opaque" => Some(Self::Opaque),
             _ => None,
@@ -98,8 +99,7 @@ impl Vibrancy {
             .unwrap_or_default()
             .trim()
         {
-            "transparent" => Some(Self::Transparent),
-            "blurred" => Some(Self::Blurred),
+            "transparent" | "blurred" => Some(Self::Blurred),
             "mica" => Some(Self::Mica),
             "opaque" => Some(Self::Opaque),
             _ => None,
@@ -111,7 +111,6 @@ impl From<Vibrancy> for WindowBackgroundAppearance {
     fn from(value: Vibrancy) -> Self {
         match value {
             Vibrancy::Opaque => Self::Opaque,
-            Vibrancy::Transparent => Self::Transparent,
             Vibrancy::Blurred => Self::Blurred,
             Vibrancy::Mica => Self::MicaBackdrop,
         }
@@ -126,6 +125,8 @@ pub struct Palette {
     pub text: Rgba,
     pub muted: Rgba,
     pub accent: Rgba,
+    pub selected: Rgba,
+    pub on_selected: Rgba,
     pub border: Rgba,
     pub selection: Rgba,
     pub highlight: Rgba,
@@ -137,50 +138,74 @@ impl Palette {
     pub fn for_theme(theme: Theme) -> Self {
         match theme {
             Theme::Dark => Self {
-                background: gpui::rgb(0x101113),
-                panel: gpui::rgb(0x17191c),
-                surface: gpui::rgb(0x1f2226),
-                text: gpui::rgb(0xe8eaed),
-                muted: gpui::rgb(0x9aa0a8),
-                accent: gpui::rgb(0xb6bcc6),
-                border: gpui::rgba(0xffffff16),
-                selection: gpui::rgba(0xb6bcc62e),
-                highlight: gpui::rgba(0xd7d7d78c),
-                hover_overlay: gpui::rgba(0xffffff14),
-                active_overlay: gpui::rgba(0xffffff26),
+                // Graphite glass: warm off-white type, champagne only for
+                // focus, selection, and active marks.
+                background: gpui::rgb(0x121316),
+                panel: gpui::rgb(0x1a1b1f),
+                surface: gpui::rgb(0x232429),
+                text: gpui::rgb(0xf5f4f1),
+                muted: gpui::rgb(0xa3a29d),
+                accent: gpui::rgb(0xd6b981),
+                selected: gpui::rgb(0x000000),
+                on_selected: gpui::rgb(0xffffff),
+                border: gpui::rgba(0xffffff14),
+                selection: gpui::rgba(0xd6b98133),
+                highlight: gpui::rgba(0xe8dcc04d),
+                hover_overlay: gpui::rgba(0xffffff10),
+                active_overlay: gpui::rgba(0xffffff1f),
             },
             Theme::Light => Self {
-                background: gpui::rgb(0xf5f5f6),
-                panel: gpui::rgb(0xffffff),
-                surface: gpui::rgb(0xe9e9eb),
-                text: gpui::rgb(0x17181a),
-                muted: gpui::rgb(0x6a6f75),
-                accent: gpui::rgb(0x7a8088),
+                background: gpui::rgb(0xf6f4f0),
+                panel: gpui::rgb(0xfcfbf9),
+                surface: gpui::rgb(0xefece5),
+                text: gpui::rgb(0x1b1a17),
+                muted: gpui::rgb(0x6f6c64),
+                accent: gpui::rgb(0xa8813f),
+                selected: gpui::rgb(0x000000),
+                on_selected: gpui::rgb(0xffffff),
                 border: gpui::rgba(0x00000014),
-                selection: gpui::rgba(0x7a808833),
-                highlight: gpui::rgba(0x74797e66),
-                hover_overlay: gpui::rgba(0x0000000f),
-                active_overlay: gpui::rgba(0x0000001f),
+                selection: gpui::rgba(0xa8813f2e),
+                highlight: gpui::rgba(0x6e6a5f59),
+                hover_overlay: gpui::rgba(0x0000000d),
+                active_overlay: gpui::rgba(0x0000001a),
             },
             Theme::Contrast => Self {
-                background: gpui::rgb(0x050505),
-                panel: gpui::rgb(0x0d0d0d),
-                surface: gpui::rgb(0x181818),
+                background: gpui::rgb(0x060605),
+                panel: gpui::rgb(0x0e0e0c),
+                surface: gpui::rgb(0x1a1916),
                 text: gpui::rgb(0xffffff),
-                muted: gpui::rgb(0xd6d6d6),
-                accent: gpui::rgb(0xc0c5cc),
-                border: gpui::rgba(0xffffff33),
-                selection: gpui::rgba(0xc0c5cc55),
-                highlight: gpui::rgba(0xd7d7d780),
+                muted: gpui::rgb(0xded9cc),
+                accent: gpui::rgb(0xe5c68a),
+                selected: gpui::rgb(0x000000),
+                on_selected: gpui::rgb(0xffffff),
+                border: gpui::rgba(0xffffff3b),
+                selection: gpui::rgba(0xe5c68a66),
+                highlight: gpui::rgba(0xf2e7d180),
                 hover_overlay: gpui::rgba(0xffffff1f),
                 active_overlay: gpui::rgba(0xffffff38),
             },
         }
     }
 
+    /// Whether the palette was built for a translucent window. Nested
+    /// translucent fills stack their alpha on Windows and turn opaque, so
+    /// region backgrounds must be skipped in this mode.
+    pub fn is_translucent(self) -> bool {
+        self.panel.a < 1.0
+    }
+
+    /// Panel color forced to full opacity for popovers and menus. Floating
+    /// surfaces must stay readable over the document, even when the window
+    /// itself uses a translucent material.
+    pub fn opaque_panel(self) -> Rgba {
+        let mut panel = self.panel;
+        panel.a = 1.0;
+        panel
+    }
+
     pub fn with_vibrancy(mut self, vibrancy: Vibrancy, opacity: f32) -> Self {
         if vibrancy.is_translucent() {
-            let alpha = opacity.clamp(0.1, 1.0) * 0.62;
+            let alpha = opacity.clamp(crate::settings::MIN_VIBRANCY_OPACITY, 1.0) * 0.62;
             self.background.a = alpha;
             self.panel.a = alpha;
             self.surface.a = (alpha + 0.12).min(1.0);

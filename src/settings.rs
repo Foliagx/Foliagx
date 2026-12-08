@@ -7,11 +7,16 @@ use crate::recent::config_dir;
 pub const MIN_FONT_SIZE: f32 = 12.0;
 pub const MAX_FONT_SIZE: f32 = 18.0;
 
-pub const MIN_VIBRANCY_OPACITY: f32 = 0.1;
+/// Floor for the window-opacity slider. Fully transparent windows make the
+/// chrome unreadable, so the floor keeps at least a solid frosted panel.
+pub const MIN_VIBRANCY_OPACITY: f32 = 0.35;
 pub const MAX_VIBRANCY_OPACITY: f32 = 1.0;
 
 pub const MIN_THUMBNAIL_WIDTH: f32 = 160.0;
 pub const MAX_THUMBNAIL_WIDTH: f32 = 320.0;
+
+pub const MIN_INFO_WIDTH: f32 = 220.0;
+pub const MAX_INFO_WIDTH: f32 = 520.0;
 
 pub const FONT_SYSTEM: &str = "system";
 pub const FONT_PLEX_SANS: &str = "plex-sans";
@@ -24,12 +29,17 @@ pub struct Settings {
     pub theme: String,
     pub vibrancy: String,
     pub vibrancy_opacity: f32,
+    /// Continuous PDF content filter (0.0 = original colors, 1.0 = inverted)
+    /// driven by the top-bar bar, like a CSS `filter: invert(x%)` on the
+    /// pages. Independent of the UI `theme`.
+    pub appearance: Option<f32>,
     pub font_family: String,
     pub font_size: f32,
     pub progress_bar: bool,
     pub animations: bool,
     pub show_toolbar: bool,
     pub thumbnail_width: f32,
+    pub info_width: f32,
     pub restore_last_document: bool,
     pub last_document: Option<String>,
 }
@@ -38,14 +48,16 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             theme: "dark".to_string(),
-            vibrancy: "opaque".to_string(),
+            vibrancy: "blurred".to_string(),
             vibrancy_opacity: 1.0,
+            appearance: None,
             font_family: FONT_SYSTEM.to_string(),
             font_size: 16.0,
             progress_bar: true,
             animations: true,
             show_toolbar: true,
             thumbnail_width: 200.0,
+            info_width: 300.0,
             restore_last_document: false,
             last_document: None,
         }
@@ -90,9 +102,23 @@ impl Settings {
             .clamp(MIN_VIBRANCY_OPACITY, MAX_VIBRANCY_OPACITY)
     }
 
+    /// Continuous appearance position; falls back to the discrete theme for
+    /// settings written before the appearance bar existed.
+    pub fn appearance(&self) -> f32 {
+        self.appearance.unwrap_or_else(|| {
+            crate::theme::Theme::from_id(&self.theme)
+                .map(|t| t.appearance())
+                .unwrap_or(1.0)
+        })
+    }
+
     pub fn thumbnail_width(&self) -> f32 {
         self.thumbnail_width
             .clamp(MIN_THUMBNAIL_WIDTH, MAX_THUMBNAIL_WIDTH)
+    }
+
+    pub fn info_width(&self) -> f32 {
+        self.info_width.clamp(MIN_INFO_WIDTH, MAX_INFO_WIDTH)
     }
 
     pub fn font_family_name(&self) -> Option<&'static str> {
@@ -122,7 +148,7 @@ mod tests {
         let settings: Settings = serde_json::from_str(r#"{"theme":"dark"}"#).unwrap();
         assert!(settings.animations);
         assert!(settings.show_toolbar);
-        assert_eq!(settings.vibrancy, "opaque");
+        assert_eq!(settings.vibrancy, "blurred");
     }
 
     #[test]

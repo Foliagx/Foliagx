@@ -57,7 +57,7 @@ pub fn keycaps(shortcut: &str, palette: Palette) -> AnyElement {
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded(px(4.0))
+                .rounded(px(5.0))
                 .bg(palette.surface)
                 .border_1()
                 .border_color(palette.border)
@@ -91,15 +91,15 @@ pub fn panel(
         .p(px(4.0))
         .flex()
         .flex_col()
-        .bg(palette.panel)
+        .bg(palette.opaque_panel())
         .border_1()
         .border_color(palette.border)
-        .rounded(px(4.0))
+        .rounded(px(10.0))
         .occlude()
         .shadow(vec![BoxShadow {
-            color: hsla(0.0, 0.0, 0.0, 0.28),
-            offset: point(px(0.0), px(10.0)),
-            blur_radius: px(28.0),
+            color: hsla(0.0, 0.0, 0.0, 0.34),
+            offset: point(px(0.0), px(12.0)),
+            blur_radius: px(36.0),
             spread_radius: px(0.0),
         }])
         .children(entries.into_iter().map(|entry| {
@@ -134,7 +134,7 @@ pub fn panel(
                         .flex()
                         .items_center()
                         .gap(px(6.0))
-                        .rounded(px(4.0))
+                        .rounded(px(6.0))
                         .text_sm()
                         .text_color(if enabled { palette.text } else { palette.muted })
                         .cursor(CursorStyle::PointingHand)
@@ -199,7 +199,7 @@ pub fn panel(
         menu.with_animation(
             format!("popover-anim-{id}"),
             Animation::new(Duration::from_millis(ANIMATION_MS)).with_easing(ease_out_quint()),
-            |el, delta| el.opacity(delta).mt(px((1.0 - delta) * -3.0)),
+            |el, delta| el.mt(px((1.0 - delta) * -3.0)),
         )
         .into_any_element()
     } else {

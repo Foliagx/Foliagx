@@ -19,7 +19,6 @@ use crate::{
 use gpui::{
     Animation, AnimationExt, AnyElement, Context, CursorStyle, InteractiveElement, IntoElement,
     MouseButton, ParentElement, StatefulInteractiveElement, Styled, div, ease_out_quint, hsla, px,
-    rgba,
 };
 use std::{cell::RefCell, rc::Rc, time::Duration};
 impl Root {
@@ -54,6 +53,19 @@ impl Root {
             }
         }
 
+        let content = content.with_animation(
+            format!(
+                "settings-content-{}",
+                if searching {
+                    "search".to_string()
+                } else {
+                    active.id().to_string()
+                }
+            ),
+            Animation::new(Duration::from_millis(180)).with_easing(ease_out_quint()),
+            |el, delta| el.opacity(delta).ml(px((1.0 - delta) * 8.0)),
+        );
+
         let mut nav = div().w(px(140.0)).flex().flex_col().gap(px(2.0));
         for category in CATEGORIES {
             let selected = !searching && category == active;
@@ -61,28 +73,42 @@ impl Root {
             nav = nav.child(
                 div()
                     .id(format!("settings-nav-{}", category.id()))
+                    .relative()
                     .w_full()
                     .px(px(10.0))
                     .py(px(6.0))
                     .rounded(px(4.0))
                     .text_sm()
                     .text_color(if selected {
-                        palette.text
+                        palette.on_selected
                     } else {
                         palette.muted
                     })
                     .cursor(CursorStyle::PointingHand)
-                    .bg(if selected {
-                        palette.selection
-                    } else {
-                        rgba(0x00000000)
-                    })
                     .hover(move |style| {
                         if selected {
                             style
                         } else {
                             style.bg(palette.hover_overlay)
                         }
+                    })
+                    .children(if selected {
+                        vec![
+                            div()
+                                .absolute()
+                                .inset_0()
+                                .rounded(px(4.0))
+                                .bg(palette.selected)
+                                .with_animation(
+                                    format!("settings-nav-selected-{}", category.id()),
+                                    Animation::new(Duration::from_millis(160))
+                                        .with_easing(ease_out_quint()),
+                                    |el, delta| el.opacity(delta),
+                                )
+                                .into_any_element(),
+                        ]
+                    } else {
+                        Vec::new()
                     })
                     .on_mouse_down(MouseButton::Left, move |_, _, cx| {
                         let _ = weak.update(cx, |root, cx| {
@@ -112,7 +138,7 @@ impl Root {
             );
         }
 
-        let animate = self.settings.animations;
+        let animate = self.settings.animations && !self.settings_closing;
         let panel = div()
             .id("settings-panel")
             .key_context("Settings")
@@ -124,14 +150,14 @@ impl Root {
             .flex()
             .flex_col()
             .gap(px(12.0))
-            .bg(palette.panel)
+            .bg(palette.opaque_panel())
             .border_1()
             .border_color(palette.border)
-            .rounded(px(4.0))
+            .rounded(px(12.0))
             .shadow(vec![gpui::BoxShadow {
                 color: hsla(0.0, 0.0, 0.0, 0.3),
-                offset: gpui::point(px(0.0), px(8.0)),
-                blur_radius: px(24.0),
+                offset: gpui::point(px(0.0), px(16.0)),
+                blur_radius: px(40.0),
                 spread_radius: px(0.0),
             }])
             .on_mouse_down(gpui::MouseButton::Left, move |_, window, cx| {
@@ -170,14 +196,14 @@ impl Root {
                 .with_animation(
                     "settings-panel-appear",
                     Animation::new(Duration::from_millis(160)).with_easing(ease_out_quint()),
-                    |el, delta| el.opacity(delta).mt(px((1.0 - delta) * 6.0)),
+                    |el, delta| el.mt(px((1.0 - delta) * 6.0)),
                 )
                 .into_any_element()
         } else {
             panel.into_any_element()
         };
 
-        div()
+        let overlay = div()
             .id("settings-backdrop")
             .absolute()
             .inset_0()
@@ -192,7 +218,18 @@ impl Root {
                     root.close_settings(&CloseSettings, window, cx);
                 }),
             )
-            .child(panel)
+            .child(panel);
+        if self.settings_closing {
+            overlay
+                .with_animation(
+                    "settings-exit",
+                    Animation::new(Duration::from_millis(140)).with_easing(ease_out_quint()),
+                    |el, delta| el.mt(px(delta * 6.0)),
+                )
+                .into_any_element()
+        } else {
+            overlay.into_any_element()
+        }
     }
 
     pub(super) fn category_rows(
@@ -252,11 +289,10 @@ impl Root {
                 }
                 if included(&[
                     "Transparency",
-                    "Window material: transparent, blurred, or mica.",
+                    "Window material: opaque, blurred, or mica. Fully transparent is not offered.",
                 ]) {
                     let options = vec![
                         ("opaque", "Opaque"),
-                        ("transparent", "Transparent"),
                         ("blurred", "Blurred"),
                         ("mica", "Mica"),
                     ];
@@ -273,7 +309,7 @@ impl Root {
                     rows.push(
                         option_row(
                             "Transparency",
-                            "Window material: transparent, blurred, or mica.",
+                            "Window material: opaque, blurred, or mica.",
                             palette,
                             control,
                         )
@@ -302,6 +338,7 @@ impl Root {
                                     fraction,
                                     palette,
                                     bounds_cell,
+                                    140.0,
                                 ))
                                 .child(slider_value_label(
                                     &format!("{:.0}%", opacity * 100.0),
@@ -429,6 +466,7 @@ impl Root {
                                     fraction,
                                     palette,
                                     bounds_cell,
+                                    140.0,
                                 ))
                                 .child(slider_value_label(&format!("{:.0} px", width), palette)),
                         )
@@ -470,21 +508,21 @@ impl Root {
                 .collect(),
             SettingsCategory::Advanced => {
                 let mut rows = Vec::new();
-                if included(&["Open settings.json", "Edit all settings as JSON."]) {
+                if included(&["Edit settings.json", "Edit all settings as JSON."]) {
                     let json_root = cx.weak_entity();
                     rows.push(
                         option_row(
-                            "Open settings.json",
-                            "Edit all settings as JSON. Changes apply within a second.",
+                            "Edit settings.json",
+                            "Edit all settings in a floating editor. Changes apply on Apply.",
                             palette,
                             text_button(
                                 json_root,
-                                "open-settings-json",
-                                "Open",
+                                "edit-settings-json",
+                                "Edit",
                                 false,
                                 palette,
-                                "Open settings.json",
-                                |root, _, cx| root.open_settings_json(cx),
+                                "Open the settings.json editor",
+                                |root, _, cx| root.open_json_editor(cx),
                             ),
                         )
                         .into_any_element(),
