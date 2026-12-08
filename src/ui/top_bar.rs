@@ -2,7 +2,7 @@ use super::{
     buttons::{icon_button, menu_button, nav_button, separator, window_control},
     controls::{APPEARANCE_BAR_WIDTH, BoundsCell, SliderKind, slider, tooltip_view},
     menu::{MenuEntry, panel},
-    root::{FitMode, Root, ViewMode, tabular},
+    root::{Exit, FitMode, Root, ViewMode, tabular},
 };
 use crate::{actions::*, theme::Palette};
 use gpui::{
@@ -19,14 +19,14 @@ impl Root {
             MenuEntry::item(
                 "fit-page",
                 "Fit Page",
-                None,
+                Some("Ctrl 1"),
                 has_doc,
                 self.fit_mode == FitMode::Page,
             ),
             MenuEntry::item(
                 "fit-width",
                 "Fit Width",
-                None,
+                Some("Ctrl 2"),
                 has_doc,
                 self.fit_mode == FitMode::Width,
             ),
@@ -44,7 +44,7 @@ impl Root {
                 has_doc,
                 self.mode == ViewMode::Single,
             ),
-            MenuEntry::item("rotate", "Rotate Right", None, has_doc, false),
+            MenuEntry::item("rotate", "Rotate Right", Some("Ctrl R"), has_doc, false),
             MenuEntry::item(
                 "toolbar",
                 if self.settings.show_toolbar {
@@ -65,8 +65,14 @@ impl Root {
                 has_doc,
                 self.show_info,
             ),
-            MenuEntry::item("export", "Export Page", None, has_doc, false),
-            MenuEntry::item("print", "Print", None, has_doc, false),
+            MenuEntry::item(
+                "export",
+                "Export Page",
+                Some("Ctrl Shift E"),
+                has_doc,
+                false,
+            ),
+            MenuEntry::item("print", "Print", Some("Ctrl P"), has_doc, false),
             MenuEntry::Separator,
             MenuEntry::Section("Annotate"),
             MenuEntry::item(
@@ -117,8 +123,8 @@ impl Root {
             "annotate" | "save" | "save-as" => self.annotation_menu_action(id, window, cx),
             "print" => self.print(&Print, window, cx),
             "recent" => {
-                self.show_recent = !self.show_recent;
-                cx.notify();
+                self.focus_root(window, cx);
+                self.toggle_recent(cx);
             }
             "settings" => self.toggle_settings(window, cx),
             _ => {}
@@ -415,6 +421,7 @@ impl Root {
     ) -> impl IntoElement {
         let weak = cx.weak_entity();
         let open = self.open_menu == Some("overflow");
+        let closing = !open && self.exit_closing(Exit::Menu);
         let entries = self.toolbar_menu_entries();
         let animate = self.settings.animations;
         div()
@@ -430,7 +437,7 @@ impl Root {
                 palette,
                 "More",
             ))
-            .children(open.then(|| {
+            .children((open || closing).then(|| {
                 panel(
                     weak,
                     "overflow",
@@ -440,6 +447,7 @@ impl Root {
                     228.0,
                     palette,
                     animate,
+                    closing,
                     |root, id, window, cx| root.toolbar_menu_action(id, window, cx),
                 )
             }))
@@ -488,9 +496,9 @@ impl Root {
                 false,
                 palette,
                 "Recent Files",
-                |root, _, cx| {
-                    root.show_recent = !root.show_recent;
-                    cx.notify();
+                |root, window, cx| {
+                    root.focus_root(window, cx);
+                    root.toggle_recent(cx);
                 },
             ));
 

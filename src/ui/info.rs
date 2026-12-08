@@ -54,6 +54,7 @@ pub struct InfoData<'a> {
     pub width: f32,
     pub palette: Palette,
     pub animate: bool,
+    pub closing: bool,
 }
 
 pub fn panel(data: InfoData<'_>) -> AnyElement {
@@ -67,6 +68,7 @@ pub fn panel(data: InfoData<'_>) -> AnyElement {
         width,
         palette,
         animate,
+        closing,
     } = data;
     let mut content = div()
         .w(px(width))
@@ -116,9 +118,12 @@ pub fn panel(data: InfoData<'_>) -> AnyElement {
     let content: AnyElement = if animate {
         content
             .with_animation(
-                "info-slide",
+                if closing { "info-exit" } else { "info-slide" },
                 Animation::new(Duration::from_millis(180)).with_easing(ease_out_quint()),
-                move |el, delta| el.ml(px(width * (1.0 - delta))).opacity(0.5 + 0.5 * delta),
+                move |el, delta| {
+                    let t = if closing { 1.0 - delta } else { delta };
+                    el.ml(px(width * (1.0 - t))).opacity(0.5 + 0.5 * t)
+                },
             )
             .into_any_element()
     } else {
@@ -139,15 +144,32 @@ pub fn panel(data: InfoData<'_>) -> AnyElement {
                 root.begin_info_drag(event.position.x.as_f32(), cx);
             });
         });
-    div()
+    let panel = div()
         .relative()
         .flex_none()
         .w(px(width))
         .h_full()
         .overflow_hidden()
         .child(content)
-        .child(handle)
-        .into_any_element()
+        .child(handle);
+    if animate {
+        panel
+            .with_animation(
+                if closing {
+                    "info-width-exit"
+                } else {
+                    "info-width"
+                },
+                Animation::new(Duration::from_millis(180)).with_easing(ease_out_quint()),
+                move |el, delta| {
+                    let t = if closing { 1.0 - delta } else { delta };
+                    el.w(px(width * t))
+                },
+            )
+            .into_any_element()
+    } else {
+        panel.into_any_element()
+    }
 }
 
 fn section_title(text: &'static str, palette: Palette) -> AnyElement {

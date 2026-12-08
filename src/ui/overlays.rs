@@ -1,7 +1,7 @@
 use super::{
     buttons::{nav_button, text_button},
     controls::tooltip_view,
-    root::Root,
+    root::{Exit, Root},
 };
 use crate::{actions::*, theme::Palette};
 use gpui::{
@@ -55,11 +55,19 @@ impl Root {
                 |root, window, cx| root.next_hit(&NextHit, window, cx),
             ));
         if self.settings.animations {
+            let closing = self.exit_closing(Exit::Search);
             popover
                 .with_animation(
-                    "search-popover",
+                    if closing {
+                        "search-popover-exit"
+                    } else {
+                        "search-popover"
+                    },
                     Animation::new(Duration::from_millis(150)).with_easing(ease_out_quint()),
-                    |el, delta| el.mt(px((1.0 - delta) * -4.0)),
+                    move |el, delta| {
+                        let t = if closing { 1.0 - delta } else { delta };
+                        el.mt(px((1.0 - t) * -4.0)).opacity(t)
+                    },
                 )
                 .into_any_element()
         } else {
@@ -224,8 +232,9 @@ impl Root {
                         .cursor(CursorStyle::PointingHand)
                         .hover(move |style| style.bg(palette.hover_overlay))
                         .active(move |style| style.bg(palette.active_overlay))
-                        .on_click(move |_, _, app| {
+                        .on_click(move |_, window, app| {
                             let _ = row_root.update(app, |root, cx| {
+                                root.focus_root(window, cx);
                                 root.open_path(row_path.clone(), cx);
                             });
                         })
@@ -341,9 +350,10 @@ impl Root {
                     .cursor(CursorStyle::PointingHand)
                     .hover(move |style| style.bg(palette.hover_overlay))
                     .active(move |style| style.bg(palette.active_overlay))
-                    .on_mouse_down(MouseButton::Left, move |_, _window, cx| {
+                    .on_mouse_down(MouseButton::Left, move |_, window, cx| {
                         let _ = root.update(cx, |root, cx| {
                             root.show_recent = false;
+                            root.focus_root(window, cx);
                             root.open_path(path.clone(), cx);
                         });
                     })
@@ -351,10 +361,18 @@ impl Root {
             );
         }
         if self.settings.animations {
+            let closing = self.exit_closing(Exit::Recent);
             menu.with_animation(
-                "recent-menu",
+                if closing {
+                    "recent-menu-exit"
+                } else {
+                    "recent-menu"
+                },
                 Animation::new(Duration::from_millis(140)).with_easing(ease_out_quint()),
-                |el, delta| el.mt(px((1.0 - delta) * -4.0)),
+                move |el, delta| {
+                    let t = if closing { 1.0 - delta } else { delta };
+                    el.mt(px((1.0 - t) * -4.0)).opacity(t)
+                },
             )
             .into_any_element()
         } else {
@@ -379,6 +397,14 @@ impl Root {
             .justify_center()
             .bg(gpui::hsla(0.0, 0.0, 0.0, 0.6))
             .occlude()
+            .on_mouse_down(MouseButton::Left, {
+                let backdrop = weak.clone();
+                move |_, window, cx| {
+                    let _ = backdrop.update(cx, |root, cx| {
+                        root.cancel_password(&CancelPassword, window, cx)
+                    });
+                }
+            })
             .child(
                 div()
                     .w(px(320.0))
@@ -390,6 +416,7 @@ impl Root {
                     .border_1()
                     .border_color(palette.border)
                     .rounded(px(10.0))
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .shadow(vec![gpui::BoxShadow {
                         color: gpui::hsla(0.0, 0.0, 0.0, 0.3),
                         offset: gpui::point(px(0.0), px(12.0)),
@@ -423,10 +450,8 @@ impl Root {
                                 false,
                                 palette,
                                 "Cancel",
-                                |root, _, cx| {
-                                    root.show_password = false;
-                                    root.pending_path = None;
-                                    cx.notify();
+                                |root, window, cx| {
+                                    root.cancel_password(&CancelPassword, window, cx)
                                 },
                             ))
                             .child(text_button(
@@ -443,11 +468,19 @@ impl Root {
                     ),
             );
         if self.settings.animations {
+            let closing = self.exit_closing(Exit::Password);
             modal
                 .with_animation(
-                    "password-modal",
+                    if closing {
+                        "password-modal-exit"
+                    } else {
+                        "password-modal"
+                    },
                     Animation::new(Duration::from_millis(140)).with_easing(ease_out_quint()),
-                    |el, delta| el.opacity(delta),
+                    move |el, delta| {
+                        let t = if closing { 1.0 - delta } else { delta };
+                        el.opacity(t)
+                    },
                 )
                 .into_any_element()
         } else {

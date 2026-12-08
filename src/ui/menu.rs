@@ -82,6 +82,7 @@ pub fn panel(
     width: f32,
     palette: Palette,
     animate: bool,
+    closing: bool,
     on_pick: impl Fn(&mut Root, &'static str, &mut Window, &mut Context<Root>) + 'static,
 ) -> AnyElement {
     let on_pick: PickHandler = Rc::new(on_pick);
@@ -197,9 +198,15 @@ pub fn panel(
 
     let menu: AnyElement = if animate {
         menu.with_animation(
-            format!("popover-anim-{id}"),
+            format!(
+                "popover-anim-{id}-{}",
+                if closing { "exit" } else { "open" }
+            ),
             Animation::new(Duration::from_millis(ANIMATION_MS)).with_easing(ease_out_quint()),
-            |el, delta| el.mt(px((1.0 - delta) * -3.0)),
+            move |el, delta| {
+                let t = if closing { 1.0 - delta } else { delta };
+                el.mt(px((1.0 - t) * -3.0)).opacity(0.25 + 0.75 * t)
+            },
         )
         .into_any_element()
     } else {

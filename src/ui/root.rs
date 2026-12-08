@@ -35,6 +35,7 @@ use super::{
 };
 
 const ERROR_DURATION: Duration = Duration::from_millis(2600);
+const EXIT_DURATION: Duration = Duration::from_millis(140);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum ViewMode {
@@ -47,6 +48,42 @@ pub(crate) enum FitMode {
     None,
     Page,
     Width,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum Exit {
+    Menu,
+    Recent,
+    Search,
+    Password,
+    Sidebar,
+    Info,
+    Annotation,
+}
+
+impl Exit {
+    const COUNT: usize = 7;
+}
+
+#[derive(Clone, Copy, Default)]
+struct ExitState {
+    visible: bool,
+    closing: bool,
+    epoch: u64,
+}
+
+fn advance_exit(state: &mut ExitState, visible: bool, animations: bool) -> bool {
+    if state.visible == visible {
+        return false;
+    }
+    state.visible = visible;
+    state.epoch = state.epoch.wrapping_add(1);
+    if visible || !animations {
+        state.closing = false;
+        return false;
+    }
+    state.closing = true;
+    true
 }
 
 pub struct Root {
@@ -105,6 +142,8 @@ pub struct Root {
     pub(crate) open_epoch: u64,
     pub(crate) error: Option<SharedString>,
     pub(crate) error_epoch: u64,
+    pub(crate) error_closing: bool,
+    exits: [ExitState; Exit::COUNT],
     pub(crate) cache: Arc<Mutex<PageCache>>,
     pub(crate) recent: RecentFiles,
     pub(crate) search_field: gpui::Entity<TextField>,
@@ -270,6 +309,8 @@ impl Root {
             open_epoch: 0,
             error: None,
             error_epoch: 0,
+            error_closing: false,
+            exits: [ExitState::default(); Exit::COUNT],
             cache: Arc::new(Mutex::new(PageCache::new())),
             recent: RecentFiles::load(),
             search_field,
@@ -295,6 +336,39 @@ impl Root {
         };
         root.spawn_settings_watcher(cx);
         root
+    }
+
+    pub(crate) fn focus_root(&self, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.focus.clone(), cx);
+    }
+
+    pub(crate) fn exit_closing(&self, exit: Exit) -> bool {
+        self.settings.animations && self.exits[exit as usize].closing
+    }
+
+    fn sync_exit(&mut self, exit: Exit, visible: bool, cx: &mut Context<Self>) {
+        let state = &mut self.exits[exit as usize];
+        if !advance_exit(state, visible, self.settings.animations) {
+            return;
+        }
+        let epoch = state.epoch;
+        let weak = cx.weak_entity();
+        cx.spawn(async move |_, app| {
+            app.background_executor().timer(EXIT_DURATION).await;
+            let _ = weak.update(app, |root, cx| {
+                let state = &mut root.exits[exit as usize];
+                if state.epoch == epoch {
+                    state.closing = false;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    pub(crate) fn toggle_recent(&mut self, cx: &mut Context<Self>) {
+        self.show_recent = !self.show_recent;
+        cx.notify();
     }
 
     pub(crate) fn input_focused(&self, window: &Window, cx: &App) -> bool {
@@ -349,13 +423,22 @@ impl Root {
         self.error_epoch += 1;
         let epoch = self.error_epoch;
         self.error = Some(SharedString::from(message.into()));
+        self.error_closing = false;
         let timer = cx.background_executor().timer(ERROR_DURATION);
         let weak = cx.weak_entity();
         cx.spawn(async move |_, app| {
             timer.await;
             let _ = weak.update(app, |root: &mut Root, cx| {
                 if root.error_epoch == epoch {
+                    root.error_closing = true;
+                    cx.notify();
+                }
+            });
+            app.background_executor().timer(EXIT_DURATION).await;
+            let _ = weak.update(app, |root: &mut Root, cx| {
+                if root.error_epoch == epoch {
                     root.error = None;
+                    root.error_closing = false;
                     cx.notify();
                 }
             });
@@ -417,6 +500,14 @@ impl Render for Root {
             document.set_view_focus(self.current_page);
         }
         let weak = cx.weak_entity();
+        let annotation_visible = self.annotation.is_active() || self.annotation.selected.is_some();
+        self.sync_exit(Exit::Menu, self.open_menu.is_some(), cx);
+        self.sync_exit(Exit::Recent, self.show_recent, cx);
+        self.sync_exit(Exit::Search, self.show_search, cx);
+        self.sync_exit(Exit::Password, self.show_password, cx);
+        self.sync_exit(Exit::Sidebar, self.show_sidebar, cx);
+        self.sync_exit(Exit::Info, self.show_info && has_doc, cx);
+        self.sync_exit(Exit::Annotation, annotation_visible, cx);
 
         let mut root_element = div()
             .key_context("Swiftleaf")
@@ -593,7 +684,8 @@ impl Render for Root {
                 }
             };
             let annotation_bar: Option<gpui::AnyElement> =
-                if self.annotation.is_active() || self.annotation.selected.is_some() {
+                if annotation_visible || self.exit_closing(Exit::Annotation) {
+                    let closing = !annotation_visible;
                     let bar = div()
                         .absolute()
                         .top(px(8.0))
@@ -607,11 +699,19 @@ impl Render for Root {
                             palette,
                         ));
                     Some(if self.settings.animations {
+                        let id = if closing {
+                            "annotation-toolbar-exit"
+                        } else {
+                            "annotation-toolbar"
+                        };
                         bar.with_animation(
-                            "annotation-toolbar",
+                            id,
                             gpui::Animation::new(Duration::from_millis(150))
                                 .with_easing(gpui::ease_out_quint()),
-                            |el, delta| el.opacity(delta).mt(px((1.0 - delta) * -6.0)),
+                            move |el, delta| {
+                                let t = if closing { 1.0 - delta } else { delta };
+                                el.opacity(t).mt(px((1.0 - t) * -6.0))
+                            },
                         )
                         .into_any_element()
                     } else {
@@ -650,11 +750,19 @@ impl Render for Root {
                 sidebar_width: self.settings.thumbnail_width(),
                 animate: self.settings.animations,
             };
-            let show_sidebar = self.show_sidebar;
-            let sidebar_el: Option<gpui::AnyElement> = if show_sidebar {
+            let sidebar_visible = self.show_sidebar;
+            let sidebar_el: Option<gpui::AnyElement> = if sidebar_visible
+                || self.exit_closing(Exit::Sidebar)
+            {
+                let closing = !sidebar_visible;
                 let sidebar_width = sidebar.sidebar_width;
                 let content = render_sidebar(&sidebar, self.sidebar_tab);
                 Some(if self.settings.animations {
+                    let id = if closing {
+                        "sidebar-exit"
+                    } else {
+                        "sidebar-slide"
+                    };
                     div()
                         .flex_none()
                         .w(px(sidebar_width))
@@ -666,14 +774,27 @@ impl Render for Root {
                                 .h_full()
                                 .child(content)
                                 .with_animation(
-                                    "sidebar-slide",
+                                    id,
                                     gpui::Animation::new(Duration::from_millis(180))
                                         .with_easing(gpui::ease_out_quint()),
                                     move |el, delta| {
-                                        el.ml(px(-sidebar_width * (1.0 - delta)))
-                                            .opacity(0.5 + 0.5 * delta)
+                                        let t = if closing { 1.0 - delta } else { delta };
+                                        el.ml(px(-sidebar_width * (1.0 - t))).opacity(0.5 + 0.5 * t)
                                     },
                                 ),
+                        )
+                        .with_animation(
+                            if closing {
+                                "sidebar-width-exit"
+                            } else {
+                                "sidebar-width"
+                            },
+                            gpui::Animation::new(Duration::from_millis(180))
+                                .with_easing(gpui::ease_out_quint()),
+                            move |el, delta| {
+                                let t = if closing { 1.0 - delta } else { delta };
+                                el.w(px(sidebar_width * t))
+                            },
                         )
                         .into_any_element()
                 } else {
@@ -687,27 +808,30 @@ impl Render for Root {
             } else {
                 None
             };
-            let info_el: Option<gpui::AnyElement> = if self.show_info && has_doc {
-                let document = self.document.as_ref().expect("document present");
-                let metadata = document.metadata().clone();
-                Some(info_panel(InfoData {
-                    root: weak.clone(),
-                    fields: &self.info_fields,
-                    metadata: &metadata,
-                    page_count,
-                    size: self
-                        .path
-                        .as_ref()
-                        .and_then(|path| std::fs::metadata(path).ok())
-                        .map(|meta| meta.len()),
-                    encrypted: document.is_encrypted(),
-                    width: self.settings.info_width(),
-                    palette,
-                    animate: self.settings.animations,
-                }))
-            } else {
-                None
-            };
+            let info_visible = self.show_info && has_doc;
+            let info_el: Option<gpui::AnyElement> =
+                if has_doc && (info_visible || self.exit_closing(Exit::Info)) {
+                    let document = self.document.as_ref().expect("document present");
+                    let metadata = document.metadata().clone();
+                    Some(info_panel(InfoData {
+                        root: weak.clone(),
+                        fields: &self.info_fields,
+                        metadata: &metadata,
+                        page_count,
+                        size: self
+                            .path
+                            .as_ref()
+                            .and_then(|path| std::fs::metadata(path).ok())
+                            .map(|meta| meta.len()),
+                        encrypted: document.is_encrypted(),
+                        width: self.settings.info_width(),
+                        palette,
+                        animate: self.settings.animations,
+                        closing: !info_visible,
+                    }))
+                } else {
+                    None
+                };
             root_element = root_element.child(
                 div()
                     .flex_1()
@@ -721,10 +845,10 @@ impl Render for Root {
             root_element = root_element.child(self.empty_state(cx, palette));
         }
 
-        let recent_visible = self.show_recent;
+        let recent_visible = self.show_recent || self.exit_closing(Exit::Recent);
         let recent_paths: Vec<PathBuf> = self.recent.paths().to_vec();
-        let password_visible = self.show_password;
-        let search_visible = self.show_search;
+        let password_visible = self.show_password || self.exit_closing(Exit::Password);
+        let search_visible = self.show_search || self.exit_closing(Exit::Search);
 
         // Window-wide drag plumbing: sliders and the scrollbar live under
         // occluding overlays and scroll containers, so during a drag the move
@@ -815,12 +939,20 @@ impl Render for Root {
                     .rounded(px(8.0))
                     .child(error);
                 let toast: gpui::AnyElement = if self.settings.animations {
+                    let closing = self.error_closing;
                     toast
                         .with_animation(
-                            "error-toast",
+                            if closing {
+                                "error-toast-exit"
+                            } else {
+                                "error-toast"
+                            },
                             gpui::Animation::new(Duration::from_millis(150))
                                 .with_easing(gpui::ease_out_quint()),
-                            |el, delta| el.opacity(delta).mt(px((1.0 - delta) * 4.0)),
+                            move |el, delta| {
+                                let t = if closing { 1.0 - delta } else { delta };
+                                el.opacity(t).mt(px((1.0 - t) * 4.0))
+                            },
                         )
                         .into_any_element()
                 } else {
@@ -839,5 +971,44 @@ impl Render for Root {
             } else {
                 Vec::new()
             })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::advance_exit;
+
+    #[test]
+    fn exit_state_keeps_hidden_element_mounted_for_animation() {
+        let mut state = super::ExitState::default();
+        assert!(!advance_exit(&mut state, true, true));
+        assert!(!state.closing);
+        assert!(advance_exit(&mut state, false, true));
+        assert!(state.closing);
+        assert!(!advance_exit(&mut state, false, true));
+        assert!(state.closing);
+        state.closing = false;
+        assert!(!advance_exit(&mut state, false, true));
+    }
+
+    #[test]
+    fn reopening_invalidates_a_pending_exit() {
+        let mut state = super::ExitState::default();
+        assert!(!advance_exit(&mut state, true, true));
+        let opening_epoch = state.epoch;
+        assert!(advance_exit(&mut state, false, true));
+        let closing_epoch = state.epoch;
+        assert!(!advance_exit(&mut state, true, true));
+        assert!(!state.closing);
+        assert_ne!(state.epoch, closing_epoch);
+        assert_ne!(state.epoch, opening_epoch);
+    }
+
+    #[test]
+    fn animations_off_unmount_immediately() {
+        let mut state = super::ExitState::default();
+        assert!(!advance_exit(&mut state, true, false));
+        assert!(!advance_exit(&mut state, false, false));
+        assert!(!state.closing);
     }
 }

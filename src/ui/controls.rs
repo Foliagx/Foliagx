@@ -244,6 +244,7 @@ pub fn select_menu(
             160.0,
             palette,
             animate,
+            false,
             move |root, value, window, cx| callback(root, value, window, cx),
         );
         container = container.child(menu);

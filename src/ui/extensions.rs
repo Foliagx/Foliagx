@@ -136,6 +136,18 @@ impl CommandStore {
             builtin("cmd-0", || {
                 KeyBinding::new("cmd-0", ResetZoom, Some("Swiftleaf"))
             }),
+            builtin("ctrl-1", || {
+                KeyBinding::new("ctrl-1", FitPage, Some("Swiftleaf"))
+            }),
+            builtin("cmd-1", || {
+                KeyBinding::new("cmd-1", FitPage, Some("Swiftleaf"))
+            }),
+            builtin("ctrl-2", || {
+                KeyBinding::new("ctrl-2", FitWidth, Some("Swiftleaf"))
+            }),
+            builtin("cmd-2", || {
+                KeyBinding::new("cmd-2", FitWidth, Some("Swiftleaf"))
+            }),
             builtin("alt-pageup", || {
                 KeyBinding::new("alt-pageup", PreviousPage, Some("Swiftleaf"))
             }),
@@ -414,5 +426,30 @@ impl PanelStore {
 
     pub fn sections(&self) -> &[Box<dyn PanelSection>] {
         &self.sections
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::CommandStore;
+
+    #[test]
+    fn fit_commands_have_key_bindings() {
+        let store = CommandStore::with_builtins();
+        let names: Vec<_> = store
+            .commands
+            .iter()
+            .filter(|binding| matches!(binding.keymap, "ctrl-1" | "cmd-1" | "ctrl-2" | "cmd-2"))
+            .map(|binding| binding.name().to_string())
+            .collect();
+        assert_eq!(
+            names,
+            [
+                "swiftleaf::FitPage",
+                "swiftleaf::FitPage",
+                "swiftleaf::FitWidth",
+                "swiftleaf::FitWidth",
+            ]
+        );
     }
 }

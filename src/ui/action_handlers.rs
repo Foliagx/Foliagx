@@ -307,6 +307,8 @@ impl Root {
         if self.show_search {
             let handle = self.search_field.read(cx).focus_handle().clone();
             window.focus(&handle, cx);
+        } else {
+            self.focus_root(window, cx);
         }
         cx.notify();
     }

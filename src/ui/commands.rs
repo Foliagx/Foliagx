@@ -95,6 +95,7 @@ impl Root {
     }
 
     pub(super) fn open_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.focus_root(window, cx);
         let receiver = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
@@ -116,7 +117,6 @@ impl Root {
             }
         })
         .detach();
-        let _ = window;
     }
 
     pub(crate) fn open_path(&mut self, path: PathBuf, cx: &mut Context<Self>) {
@@ -273,13 +273,14 @@ impl Root {
     pub(crate) fn confirm_password(
         &mut self,
         _: &ConfirmPassword,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let Some(path) = self.pending_path.clone() else {
             return;
         };
         let password = self.password_field.read(cx).text().to_string();
+        self.focus_root(window, cx);
         self.open_path_with_password(path, Some(&password), cx);
     }
 
