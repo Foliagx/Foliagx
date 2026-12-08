@@ -7,11 +7,11 @@ use gpui::{
 use swiftleaf::pdf::annotations::Annotation;
 use swiftleaf::pdf::{PdfDocument, SearchHit};
 
-use crate::theme::{Palette, Theme};
+use crate::theme::Palette;
 
 use super::{
     annotation::{OverlayData, overlay, text_overlay},
-    page_cache::{ImageKey, PREVIEW_SCALE, PageCache, RenderKey, to_render_image},
+    page_cache::{ImageKey, PageCache, RenderKey, to_render_image},
     root::Root,
 };
 
@@ -30,7 +30,8 @@ pub struct PageViewData {
     pub cache: Arc<Mutex<PageCache>>,
     pub scale: f32,
     pub rotation: usize,
-    pub theme: Theme,
+    /// PDF content filter fraction (0 = original, 1000 = inverted).
+    pub filter: u16,
     pub palette: Palette,
     pub item_height: f32,
     pub hits: Vec<SearchHit>,
@@ -67,16 +68,16 @@ pub fn render_page_item(
     };
 
     let key = RenderKey::new(index, data.scale);
-    let image_key = ImageKey::new(key, data.rotation, data.theme);
+    let image_key = ImageKey::new(key, data.rotation, data.filter);
     let mut cache = data.cache.lock().expect("page cache lock");
     let mut preview = false;
     let image = if let Some(image) = cache.image(image_key) {
         Some(image)
     } else if let Some(raw) = cache.raw(key) {
-        let image = to_render_image(&raw, data.rotation, data.theme);
+        let image = to_render_image(&raw, data.rotation, data.filter);
         cache.insert_image(image_key, image.clone());
         Some(image)
-    } else if let Some(image) = cache.preview(index, data.rotation, data.theme) {
+    } else if let Some(image) = cache.preview(index, data.rotation, data.filter) {
         preview = true;
         Some(image)
     } else {
@@ -87,15 +88,8 @@ pub fn render_page_item(
 
     if (image.is_none() || preview) && data.current_page.abs_diff(index) <= RENDER_RADIUS {
         let root = data.root.clone();
-        if image.is_none() {
-            let preview_key = RenderKey::new(index, PREVIEW_SCALE);
-            let _ = root.update(cx, |root, cx| {
-                root.ensure_rendered(index, preview_key, data.rotation, data.theme, true, cx)
-            });
-        }
-        let root = data.root.clone();
         let _ = root.update(cx, |root, cx| {
-            root.ensure_rendered(index, key, data.rotation, data.theme, true, cx)
+            root.ensure_rendered(index, key, data.rotation, data.filter, true, cx)
         });
     }
 

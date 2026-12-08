@@ -172,6 +172,49 @@ fn font_family_mapping() {
 }
 
 #[test]
+fn reused_render_context_matches_fresh_renders() {
+    use hayro::hayro_interpret::InterpreterSettings;
+    use hayro::hayro_syntax::Pdf;
+    use hayro::vello_cpu::color::palette::css::WHITE;
+    use hayro::{PixmapSettings, RenderCache, RenderSettings, render};
+
+    let bytes = sample_pdf();
+    let pdf = Pdf::new(bytes).expect("sample pdf");
+    let simple = render(
+        &pdf.pages()[0],
+        &RenderCache::new(),
+        &InterpreterSettings::default(),
+        &RenderSettings::default(),
+        &PixmapSettings {
+            x_scale: 1.5,
+            y_scale: 1.5,
+            bg_color: WHITE,
+        },
+    );
+    let mut scratch = super::RenderScratch::new();
+    for scale in [0.75_f32, 1.5, 2.0] {
+        let expected = super::render_page_with(
+            &pdf,
+            &RenderCache::new(),
+            &mut super::RenderScratch::new(),
+            0,
+            scale,
+            None,
+        )
+        .unwrap();
+        let actual =
+            super::render_page_with(&pdf, &RenderCache::new(), &mut scratch, 0, scale, None)
+                .unwrap();
+        assert_eq!(actual, expected, "scratch reuse changed scale {scale}");
+        if scale == 1.5 {
+            assert_eq!(actual.width, u32::from(simple.width()));
+            assert_eq!(actual.height, u32::from(simple.height()));
+            assert_eq!(actual.pixels, simple.data_as_u8_slice());
+        }
+    }
+}
+
+#[test]
 fn repeated_renders_reuse_the_render_thread() {
     let path = std::env::temp_dir().join("swiftleaf_render_reuse.pdf");
     std::fs::write(&path, sample_pdf()).unwrap();

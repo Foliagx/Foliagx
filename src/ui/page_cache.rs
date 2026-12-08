@@ -5,13 +5,13 @@ use std::{
 
 use gpui::RenderImage;
 use image::{Frame, ImageBuffer};
+use rayon::prelude::*;
 use smallvec::SmallVec;
 use swiftleaf::pdf::RenderedPage;
 
-use crate::theme::Theme;
-
 const MAX_RAW_PAGES: usize = 32;
 const MAX_IMAGES: usize = 48;
+const PARALLEL_PIXEL_THRESHOLD: usize = 200_000;
 pub const PREVIEW_SCALE: f32 = 0.4;
 pub const THUMB_PREVIEW_SCALE: f32 = 0.12;
 
@@ -38,17 +38,24 @@ impl RenderKey {
 pub struct ImageKey {
     pub render: RenderKey,
     pub rotation: usize,
-    pub theme: Theme,
+    /// PDF content filter, quantized to thousandths (0 = original colors,
+    /// 1000 = fully inverted). UI theme is deliberately not part of the key.
+    pub filter: u16,
 }
 
 impl ImageKey {
-    pub fn new(render: RenderKey, rotation: usize, theme: Theme) -> Self {
+    pub fn new(render: RenderKey, rotation: usize, filter: u16) -> Self {
         Self {
             render,
             rotation: rotation % 4,
-            theme,
+            filter,
         }
     }
+}
+
+/// Quantize a continuous 0.0-1.0 filter value into a cache key fraction.
+pub fn filter_key(value: f32) -> u16 {
+    (value.clamp(0.0, 1.0) * 1000.0).round() as u16
 }
 
 #[derive(Default)]
@@ -102,12 +109,12 @@ impl PageCache {
         &mut self,
         page: usize,
         rotation: usize,
-        theme: Theme,
+        filter: u16,
     ) -> Option<Arc<RenderImage>> {
         self.image(ImageKey::new(
             RenderKey::new(page, PREVIEW_SCALE),
             rotation,
-            theme,
+            filter,
         ))
     }
 
@@ -115,12 +122,12 @@ impl PageCache {
         &mut self,
         page: usize,
         rotation: usize,
-        theme: Theme,
+        filter: u16,
     ) -> Option<Arc<RenderImage>> {
         self.image(ImageKey::new(
             RenderKey::new(page, THUMB_PREVIEW_SCALE),
             rotation,
-            theme,
+            filter,
         ))
     }
 
@@ -183,11 +190,8 @@ pub fn prefetch_pages(current: usize, count: usize, radius: usize) -> Vec<usize>
     (start..=end).collect()
 }
 
-pub fn to_render_image(page: &RenderedPage, rotation: usize, theme: Theme) -> Arc<RenderImage> {
-    let (width, height, mut bgra) = transform_pixels(page, rotation, theme);
-    for pixel in bgra.chunks_exact_mut(4) {
-        pixel.swap(0, 2);
-    }
+pub fn to_render_image(page: &RenderedPage, rotation: usize, filter: u16) -> Arc<RenderImage> {
+    let (width, height, bgra) = transform_pixels_inner(page, rotation, filter, true);
     let buffer = ImageBuffer::<image::Rgba<u8>, Vec<u8>>::from_raw(width, height, bgra)
         .expect("transformed pixel buffer has a valid size");
     Arc::new(RenderImage::new(SmallVec::from_elem(Frame::new(buffer), 1)))
@@ -197,12 +201,22 @@ pub fn to_rgba_image(
     page: &RenderedPage,
     rotation: usize,
 ) -> ImageBuffer<image::Rgba<u8>, Vec<u8>> {
-    let (width, height, pixels) = transform_pixels(page, rotation, Theme::Light);
+    let (width, height, pixels) = transform_pixels_inner(page, rotation, 0, false);
     ImageBuffer::<image::Rgba<u8>, Vec<u8>>::from_raw(width, height, pixels)
         .expect("transformed pixel buffer has a valid size")
 }
 
-fn transform_pixels(page: &RenderedPage, rotation: usize, theme: Theme) -> (u32, u32, Vec<u8>) {
+#[cfg(test)]
+fn transform_pixels(page: &RenderedPage, rotation: usize, filter: u16) -> (u32, u32, Vec<u8>) {
+    transform_pixels_inner(page, rotation, filter, false)
+}
+
+fn transform_pixels_inner(
+    page: &RenderedPage,
+    rotation: usize,
+    filter: u16,
+    bgra_for_gpu: bool,
+) -> (u32, u32, Vec<u8>) {
     let src_w = page.width as usize;
     let src_h = page.height as usize;
     let rotation = rotation % 4;
@@ -214,93 +228,113 @@ fn transform_pixels(page: &RenderedPage, rotation: usize, theme: Theme) -> (u32,
     };
     let mut out = vec![0u8; dst_w * dst_h * 4];
     let src = &page.pixels;
+    let row_len = dst_w * 4;
+    let transform = PixelTransform {
+        src_w,
+        src_h,
+        rotation,
+        filter_t: if filter > 0 {
+            filter as f32 / 1000.0
+        } else {
+            0.0
+        },
+        bgra_for_gpu,
+    };
 
-    let row_stride = src_w * 4;
-    match rotation {
-        0 => {
-            for y in 0..dst_h {
-                let src_row = y * row_stride;
-                let dst_row = y * dst_w * 4;
-                for x in 0..dst_w {
-                    copy_pixel(src, src_row + x * 4, &mut out, dst_row + x * 4);
-                }
-            }
-        }
-        2 => {
-            for y in 0..dst_h {
-                let src_row = (src_h - 1 - y) * row_stride;
-                let dst_row = y * dst_w * 4;
-                for x in 0..dst_w {
-                    copy_pixel(
-                        src,
-                        src_row + (src_w - 1 - x) * 4,
-                        &mut out,
-                        dst_row + x * 4,
-                    );
-                }
-            }
-        }
-        1 => {
-            for y in 0..dst_h {
-                let dst_row = y * dst_w * 4;
-                for x in 0..dst_w {
-                    let si = ((src_h - 1 - x) * src_w + y) * 4;
-                    copy_pixel(src, si, &mut out, dst_row + x * 4);
-                }
-            }
-        }
-        _ => {
-            for y in 0..dst_h {
-                let dst_row = y * dst_w * 4;
-                for x in 0..dst_w {
-                    let si = (x * src_w + (src_w - 1 - y)) * 4;
-                    copy_pixel(src, si, &mut out, dst_row + x * 4);
-                }
-            }
-        }
-    }
-
-    match theme {
-        Theme::Light => {}
-        Theme::Dark => {
-            for pixel in out.chunks_exact_mut(4) {
-                pixel[0] = 255 - pixel[0];
-                pixel[1] = 255 - pixel[1];
-                pixel[2] = 255 - pixel[2];
-            }
-        }
-        Theme::Contrast => {
-            for pixel in out.chunks_exact_mut(4) {
-                for channel in &mut pixel[..3] {
-                    *channel = ((*channel as f32 - 128.0) * 1.45 + 128.0).clamp(0.0, 255.0) as u8;
-                }
-            }
+    if row_len > 0 && dst_w * dst_h >= PARALLEL_PIXEL_THRESHOLD {
+        out.par_chunks_mut(row_len)
+            .enumerate()
+            .for_each(|(y, row)| fill_row(src, row, y, transform));
+    } else {
+        for (y, row) in out.chunks_exact_mut(row_len.max(1)).enumerate() {
+            fill_row(src, row, y, transform);
         }
     }
 
     (dst_w as u32, dst_h as u32, out)
 }
 
+#[derive(Clone, Copy)]
+struct PixelTransform {
+    src_w: usize,
+    src_h: usize,
+    rotation: usize,
+    filter_t: f32,
+    bgra_for_gpu: bool,
+}
+
+fn fill_row(src: &[u8], row: &mut [u8], y: usize, transform: PixelTransform) {
+    let PixelTransform {
+        src_w,
+        src_h,
+        rotation,
+        filter_t,
+        bgra_for_gpu,
+    } = transform;
+    let dst_w = row.len() / 4;
+    let row_stride = src_w * 4;
+    match rotation {
+        0 => {
+            let src_row = y * row_stride;
+            for x in 0..dst_w {
+                copy_pixel(src, src_row + x * 4, row, x * 4, filter_t, bgra_for_gpu);
+            }
+        }
+        2 => {
+            let src_row = (src_h - 1 - y) * row_stride;
+            for x in 0..dst_w {
+                copy_pixel(
+                    src,
+                    src_row + (src_w - 1 - x) * 4,
+                    row,
+                    x * 4,
+                    filter_t,
+                    bgra_for_gpu,
+                );
+            }
+        }
+        1 => {
+            for x in 0..dst_w {
+                let si = ((src_h - 1 - x) * src_w + y) * 4;
+                copy_pixel(src, si, row, x * 4, filter_t, bgra_for_gpu);
+            }
+        }
+        _ => {
+            for x in 0..dst_w {
+                let si = (x * src_w + (src_w - 1 - y)) * 4;
+                copy_pixel(src, si, row, x * 4, filter_t, bgra_for_gpu);
+            }
+        }
+    }
+}
+
 #[inline]
-fn copy_pixel(src: &[u8], si: usize, out: &mut [u8], di: usize) {
+fn copy_pixel(src: &[u8], si: usize, out: &mut [u8], di: usize, filter_t: f32, bgra_for_gpu: bool) {
     if si + 3 >= src.len() {
         return;
     }
     let alpha = src[si + 3];
+    let mut rgb = [0u8; 3];
     if alpha == 255 {
-        out[di..di + 4].copy_from_slice(&src[si..si + 4]);
-    } else if alpha == 0 {
-        out[di] = 0;
-        out[di + 1] = 0;
-        out[di + 2] = 0;
-        out[di + 3] = 0;
-    } else {
+        rgb.copy_from_slice(&src[si..si + 3]);
+    } else if alpha != 0 {
         let alpha = alpha as u32;
         for channel in 0..3 {
-            out[di + channel] = ((src[si + channel] as u32 * 255) / alpha).min(255) as u8;
+            rgb[channel] = ((src[si + channel] as u32 * 255) / alpha).min(255) as u8;
         }
-        out[di + 3] = alpha as u8;
     }
+    if bgra_for_gpu {
+        rgb.swap(0, 2);
+    }
+    if filter_t > 0.0 {
+        for channel in &mut rgb {
+            let inverted = 255 - *channel;
+            *channel =
+                (*channel as f32 + (inverted as f32 - *channel as f32) * filter_t).round() as u8;
+        }
+    }
+    out[di..di + 3].copy_from_slice(&rgb);
+    out[di + 3] = alpha;
 }
 
 #[cfg(test)]
@@ -346,16 +380,16 @@ mod tests {
     #[test]
     fn thumbnails_use_their_own_preview_scale() {
         let mut cache = PageCache::new();
-        let image = to_render_image(&page(2, 2), 0, Theme::Light);
+        let image = to_render_image(&page(2, 2), 0, 0);
         cache.insert_image(
-            ImageKey::new(RenderKey::new(4, THUMB_PREVIEW_SCALE), 0, Theme::Light),
+            ImageKey::new(RenderKey::new(4, THUMB_PREVIEW_SCALE), 0, 0),
             image,
         );
-        assert!(cache.thumb_preview(4, 0, Theme::Light).is_some());
-        assert!(cache.thumb_preview(4, 1, Theme::Light).is_none());
+        assert!(cache.thumb_preview(4, 0, 0).is_some());
+        assert!(cache.thumb_preview(4, 1, 0).is_none());
         assert!(
             cache
-                .image(ImageKey::new(RenderKey::new(4, 0.25), 0, Theme::Light))
+                .image(ImageKey::new(RenderKey::new(4, 0.25), 0, 0))
                 .is_none()
         );
     }
@@ -380,7 +414,7 @@ mod tests {
     }
 
     #[test]
-    fn rotation_and_theme_transform_pixels() {
+    fn rotation_and_filter_transform_pixels() {
         let mut source = page(2, 1);
         source.pixels[..4].copy_from_slice(&[10, 20, 30, 255]);
         source.pixels[4..8].copy_from_slice(&[40, 50, 60, 255]);
@@ -391,13 +425,36 @@ mod tests {
         assert_eq!(rotated.get_pixel(0, 1).0, [40, 50, 60, 255]);
 
         let inverted = to_rgba_image(&source, 0);
-        let dark = transform_pixels(&source, 0, Theme::Dark);
-        assert_eq!(&dark.2[..4], &[245, 235, 225, 255]);
+        let full = transform_pixels(&source, 0, 1000);
+        assert_eq!(&full.2[..4], &[245, 235, 225, 255]);
         assert_eq!(inverted.get_pixel(1, 0).0, [40, 50, 60, 255]);
 
-        let wrapped = transform_pixels(&source, 4, Theme::Light);
+        // filter_key quantizes the continuous value; 50% inverts halfway.
+        // Every channel plus its inverse sums to 255, so the midpoint of
+        // 10/20/30 is 127.5 -> 128 for all three.
+        assert_eq!(filter_key(0.0), 0);
+        assert_eq!(filter_key(1.0), 1000);
+        assert_eq!(filter_key(1.5), 1000);
+        let half = transform_pixels(&source, 0, 500);
+        assert_eq!(&half.2[..4], &[128, 128, 128, 255]);
+
+        let wrapped = transform_pixels(&source, 4, 0);
         assert_eq!(wrapped.0, 2);
         assert_eq!(wrapped.2[..4], source.pixels[..4]);
+    }
+
+    #[test]
+    fn render_image_uses_bgra_and_applies_the_filter_once() {
+        let mut source = page(2, 1);
+        source.pixels[..4].copy_from_slice(&[10, 20, 30, 255]);
+        source.pixels[4..8].copy_from_slice(&[40, 50, 60, 128]);
+
+        let image = to_render_image(&source, 0, 500);
+        let bytes = image.as_bytes(0).expect("render image frame");
+        let expected = transform_pixels(&source, 0, 500).2;
+        for (pixel, source) in bytes.chunks_exact(4).zip(expected.chunks_exact(4)) {
+            assert_eq!(pixel, &[source[2], source[1], source[0], source[3]]);
+        }
     }
 
     #[test]

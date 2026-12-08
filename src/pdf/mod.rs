@@ -19,10 +19,13 @@ use std::thread;
 
 use hayro::hayro_interpret::InterpreterSettings;
 use hayro::hayro_interpret::font::FontQuery;
+use hayro::hayro_interpret::util::TransformExt;
 use hayro::hayro_syntax::LoadPdfError;
 use hayro::hayro_syntax::Pdf;
+use hayro::kurbo::Affine;
 use hayro::vello_cpu::color::palette::css::WHITE;
-use hayro::{PixmapSettings, RenderCache, RenderSettings};
+use hayro::vello_cpu::{PixmapMut, RasterizerSettings, RenderContext, Resources, TargetInit};
+use hayro::{RenderCache, RenderSettings, render_into};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PageGeometry {
@@ -63,6 +66,24 @@ pub struct RenderedPage {
     pub width: u32,
     pub height: u32,
     pub pixels: Vec<u8>,
+}
+
+struct RenderScratch {
+    context: RenderContext,
+    resources: Resources,
+}
+
+impl RenderScratch {
+    fn new() -> Self {
+        Self {
+            context: RenderContext::new(0, 0),
+            resources: Resources::default(),
+        }
+    }
+
+    fn reset_resources(&mut self) {
+        self.resources = Resources::default();
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -110,16 +131,19 @@ pub struct PdfDocument {
     renderer: mpsc::Sender<RenderRequest>,
     source: Arc<PdfBytes>,
     focus: Arc<AtomicUsize>,
-    extract_doc: Option<pdf_extract::Document>,
+    extract_doc: Arc<OnceLock<Option<pdf_extract::Document>>>,
+    text_started: Arc<AtomicBool>,
     pages: Vec<PageGeometry>,
     empty_page: PageGeometry,
-    outlines: Vec<OutlineItem>,
+    outlines: Arc<Mutex<Vec<OutlineItem>>>,
+    outline_ready: Arc<AtomicBool>,
     text_cache: Vec<OnceLock<Vec<TextSpan>>>,
     encrypted: bool,
     annotations: Mutex<annotations::AnnotationStore>,
-    metadata: Mutex<metadata::Metadata>,
-    metadata_loaded: AtomicBool,
-    metadata_dirty: AtomicBool,
+    metadata: Arc<Mutex<metadata::Metadata>>,
+    metadata_started: Arc<AtomicBool>,
+    metadata_loaded: Arc<AtomicBool>,
+    metadata_dirty: Arc<AtomicBool>,
 }
 
 const RENDER_RADIUS: usize = 3;
@@ -128,7 +152,15 @@ const CACHE_RESET_INTERVAL: usize = 64;
 const _: fn() = || {
     fn assert_send_sync<T: Send + Sync>() {}
     assert_send_sync::<PdfDocument>();
+    assert_send_sync::<Pdf>();
+    assert_send_sync::<pdf_extract::Document>();
 };
+
+fn load_extract_doc(bytes: &[u8]) -> Option<pdf_extract::Document> {
+    std::panic::catch_unwind(AssertUnwindSafe(|| pdf_extract::Document::load_mem(bytes)))
+        .ok()
+        .and_then(Result::ok)
+}
 
 impl PdfDocument {
     pub fn open(path: impl AsRef<Path>, password: Option<&str>) -> Result<Self, OpenError> {
@@ -187,23 +219,23 @@ impl PdfDocument {
                 err => OpenError::InvalidPdf(format!("could not parse PDF: {err:?}")),
             })?;
 
-        let extract_doc = std::panic::catch_unwind(AssertUnwindSafe(|| {
-            pdf_extract::Document::load_mem(data.0.as_slice())
-        }))
-        .ok()
-        .and_then(Result::ok);
-        let outlines = extract_doc
-            .as_ref()
-            .map(|doc| outline::parse(doc, pages.len()))
-            .unwrap_or_default();
         let text_cache: Vec<OnceLock<Vec<TextSpan>>> =
             (0..pages.len()).map(|_| OnceLock::new()).collect();
+        let extract_doc = Arc::new(OnceLock::new());
+        let text_started = Arc::new(AtomicBool::new(false));
+        let outlines = Arc::new(Mutex::new(Vec::new()));
+        let outline_ready = Arc::new(AtomicBool::new(false));
+        let metadata = Arc::new(Mutex::new(metadata::Metadata::default()));
+        let metadata_started = Arc::new(AtomicBool::new(false));
+        let metadata_loaded = Arc::new(AtomicBool::new(false));
+        let metadata_dirty = Arc::new(AtomicBool::new(false));
 
         Ok(Self {
             renderer,
             source: data,
             focus,
             extract_doc,
+            text_started,
             pages,
             empty_page: PageGeometry {
                 index: 0,
@@ -214,14 +246,16 @@ impl PdfDocument {
                 rotate: 0,
             },
             outlines,
+            outline_ready,
             text_cache,
             encrypted,
             annotations: Mutex::new(annotations::AnnotationStore::from_annotations(
                 owned_annotations,
             )),
-            metadata: Mutex::new(metadata::Metadata::default()),
-            metadata_loaded: AtomicBool::new(false),
-            metadata_dirty: AtomicBool::new(false),
+            metadata,
+            metadata_started,
+            metadata_loaded,
+            metadata_dirty,
         })
     }
 
@@ -233,8 +267,45 @@ impl PdfDocument {
         self.pages.get(index).unwrap_or(&self.empty_page)
     }
 
-    pub fn outline(&self) -> &[OutlineItem] {
-        &self.outlines
+    fn ensure_text(&self) {
+        if self.text_started.swap(true, Ordering::Relaxed) {
+            return;
+        }
+        let source = self.source.clone();
+        let extract = self.extract_doc.clone();
+        let outlines = self.outlines.clone();
+        let ready = self.outline_ready.clone();
+        let pages = self.pages.len();
+        thread::Builder::new()
+            .name("swiftleaf-text-layer".into())
+            .spawn(move || {
+                let doc = extract.get_or_init(|| load_extract_doc(&source.0));
+                let parsed = doc
+                    .as_ref()
+                    .map(|doc| outline::parse(doc, pages))
+                    .unwrap_or_default();
+                if let Ok(mut guard) = outlines.lock() {
+                    *guard = parsed;
+                }
+                ready.store(true, Ordering::Release);
+            })
+            .expect("spawn text layer thread");
+    }
+
+    fn extract_doc(&self) -> Option<&pdf_extract::Document> {
+        self.ensure_text();
+        self.extract_doc
+            .get_or_init(|| load_extract_doc(&self.source.0))
+            .as_ref()
+    }
+
+    pub fn outline_snapshot(&self) -> Vec<OutlineItem> {
+        self.ensure_text();
+        self.outlines.lock().expect("outline lock").clone()
+    }
+
+    pub fn outline_ready(&self) -> bool {
+        self.outline_ready.load(Ordering::Acquire)
     }
 
     pub fn is_encrypted(&self) -> bool {
@@ -246,9 +317,32 @@ impl PdfDocument {
     }
 
     pub fn metadata(&self) -> MutexGuard<'_, metadata::Metadata> {
+        if !self.metadata_started.swap(true, Ordering::Relaxed) {
+            let source = self.source.clone();
+            let store = self.metadata.clone();
+            let loaded = self.metadata_loaded.clone();
+            let dirty = self.metadata_dirty.clone();
+            thread::Builder::new()
+                .name("swiftleaf-metadata".into())
+                .spawn(move || {
+                    let parsed = metadata::read(&source.0);
+                    if dirty.load(Ordering::Relaxed) || loaded.load(Ordering::Acquire) {
+                        return;
+                    }
+                    if let Ok(mut guard) = store.lock() {
+                        *guard = parsed;
+                        loaded.store(true, Ordering::Release);
+                    }
+                })
+                .expect("spawn metadata thread");
+        }
         let mut metadata = self.metadata.lock().expect("metadata lock");
-        if !self.metadata_loaded.swap(true, Ordering::Relaxed) {
-            *metadata = metadata::read(&self.source.0);
+        if !self.metadata_loaded.load(Ordering::Acquire) {
+            let parsed = metadata::read(&self.source.0);
+            if !self.metadata_dirty.load(Ordering::Relaxed) {
+                *metadata = parsed;
+            }
+            self.metadata_loaded.store(true, Ordering::Release);
         }
         metadata
     }
@@ -329,8 +423,7 @@ impl PdfDocument {
             return &[];
         };
         lock.get_or_init(|| {
-            self.extract_doc
-                .as_ref()
+            self.extract_doc()
                 .map(|doc| text::extract_page(doc, index))
                 .unwrap_or_default()
         })
@@ -355,80 +448,78 @@ fn spawn_renderer(
     Arc<AtomicUsize>,
 ) {
     let (request_tx, request_rx) = mpsc::channel::<RenderRequest>();
-    let requests = Arc::new(Mutex::new(request_rx));
     let (init_tx, init_rx) = mpsc::sync_channel(1);
     let focus = Arc::new(AtomicUsize::new(0));
+
+    let pdf = match Pdf::new(data) {
+        Ok(pdf) => Arc::new(pdf),
+        Err(err) => {
+            let _ = init_tx.send(Err(err));
+            drop(init_tx);
+            drop(request_rx);
+            return (request_tx, init_rx, focus);
+        }
+    };
+    let pages: Vec<PageGeometry> = pdf
+        .pages()
+        .iter()
+        .enumerate()
+        .map(|(index, page)| {
+            let (width, height) = page.render_dimensions();
+            let media = page.media_box();
+            let crop = page.intersected_crop_box();
+            PageGeometry {
+                index,
+                width,
+                height,
+                media: annotations::PdfRect::new(
+                    media.x0 as f32,
+                    media.y0 as f32,
+                    (media.x1 - media.x0) as f32,
+                    (media.y1 - media.y0) as f32,
+                ),
+                crop: annotations::PdfRect::new(
+                    crop.x0 as f32,
+                    crop.y0 as f32,
+                    (crop.x1 - crop.x0) as f32,
+                    (crop.y1 - crop.y0) as f32,
+                ),
+                rotate: match page.rotation() {
+                    hayro::hayro_syntax::page::Rotation::Horizontal => 90,
+                    hayro::hayro_syntax::page::Rotation::Flipped => 180,
+                    hayro::hayro_syntax::page::Rotation::FlippedHorizontal => 270,
+                    hayro::hayro_syntax::page::Rotation::None => 0,
+                },
+            }
+        })
+        .collect();
+    let _ = init_tx.send(Ok(pages));
+    drop(init_tx);
+
+    let requests = Arc::new(Mutex::new(request_rx));
     let workers = thread::available_parallelism()
         .map(|count| count.get())
         .unwrap_or(2)
         .clamp(2, 8);
     for worker in 0..workers {
-        let data = data.clone();
+        let pdf = pdf.clone();
         let requests = requests.clone();
         let renderer_focus = focus.clone();
-        let init_tx = (worker == 0).then(|| init_tx.clone());
         thread::Builder::new()
             .name(format!("swiftleaf-render-{worker}"))
-            .spawn(move || run_renderer(data, requests, init_tx, renderer_focus))
+            .spawn(move || run_renderer(pdf, requests, renderer_focus))
             .expect("spawn pdf render thread");
     }
-    drop(init_tx);
     (request_tx, init_rx, focus)
 }
 
 fn run_renderer(
-    data: Arc<PdfBytes>,
+    pdf: Arc<Pdf>,
     requests: Arc<Mutex<mpsc::Receiver<RenderRequest>>>,
-    init_tx: Option<SyncSender<RenderInit>>,
     focus: Arc<AtomicUsize>,
 ) {
-    let pdf = match Pdf::new(data) {
-        Ok(pdf) => pdf,
-        Err(err) => {
-            if let Some(init_tx) = init_tx {
-                let _ = init_tx.send(Err(err));
-            }
-            return;
-        }
-    };
-    if let Some(init_tx) = init_tx {
-        let pages: Vec<PageGeometry> = pdf
-            .pages()
-            .iter()
-            .enumerate()
-            .map(|(index, page)| {
-                let (width, height) = page.render_dimensions();
-                let media = page.media_box();
-                let crop = page.intersected_crop_box();
-                PageGeometry {
-                    index,
-                    width,
-                    height,
-                    media: annotations::PdfRect::new(
-                        media.x0 as f32,
-                        media.y0 as f32,
-                        (media.x1 - media.x0) as f32,
-                        (media.y1 - media.y0) as f32,
-                    ),
-                    crop: annotations::PdfRect::new(
-                        crop.x0 as f32,
-                        crop.y0 as f32,
-                        (crop.x1 - crop.x0) as f32,
-                        (crop.y1 - crop.y0) as f32,
-                    ),
-                    rotate: match page.rotation() {
-                        hayro::hayro_syntax::page::Rotation::Horizontal => 90,
-                        hayro::hayro_syntax::page::Rotation::Flipped => 180,
-                        hayro::hayro_syntax::page::Rotation::FlippedHorizontal => 270,
-                        hayro::hayro_syntax::page::Rotation::None => 0,
-                    },
-                }
-            })
-            .collect();
-        let _ = init_tx.send(Ok(pages));
-    }
-
     let mut cache = RenderCache::new();
+    let mut scratch = RenderScratch::new();
     let mut family: Option<String> = None;
     let mut rendered = 0usize;
     loop {
@@ -447,14 +538,23 @@ fn run_renderer(
         if request.family != family {
             family = request.family.clone();
             cache = RenderCache::new();
+            scratch.reset_resources();
             rendered = 0;
         }
         if rendered >= CACHE_RESET_INTERVAL {
             cache = RenderCache::new();
+            scratch.reset_resources();
             rendered = 0;
         }
         rendered += 1;
-        let result = render_page_with(&pdf, &cache, request.index, request.scale, request.font);
+        let result = render_page_with(
+            &pdf,
+            &cache,
+            &mut scratch,
+            request.index,
+            request.scale,
+            request.font,
+        );
         let _ = request.reply.send(result.map(Some));
     }
 }
@@ -468,13 +568,15 @@ pub fn render_bytes_with_annotations(
 ) -> Result<RenderedPage, String> {
     let pdf = Pdf::new(bytes).map_err(|err| format!("could not read PDF: {err:?}"))?;
     let cache = RenderCache::new();
+    let mut scratch = RenderScratch::new();
     let font = family.and_then(fonts::font_for_family);
-    render_page_with(&pdf, &cache, index, scale, font)
+    render_page_with(&pdf, &cache, &mut scratch, index, scale, font)
 }
 
 fn render_page_with<'a>(
     pdf: &'a Pdf,
     cache: &RenderCache<'a>,
+    scratch: &mut RenderScratch,
     index: usize,
     scale: f32,
     font: Option<fonts::FontData>,
@@ -488,6 +590,8 @@ fn render_page_with<'a>(
     let (width, height) = page.render_dimensions();
     let limit = u16::MAX as f32 / width.max(height).max(1.0);
     let scale = scale.min(limit);
+    let pixel_width = (width * scale) as u16;
+    let pixel_height = (height * scale) as u16;
 
     let interpreter = {
         let default_resolver = InterpreterSettings::default().font_resolver;
@@ -502,24 +606,38 @@ fn render_page_with<'a>(
         }
     };
 
-    let pixmap = std::panic::catch_unwind(AssertUnwindSafe(|| {
-        hayro::render(
+    let pixels = std::panic::catch_unwind(AssertUnwindSafe(|| {
+        scratch.context.reset_and_resize(pixel_width, pixel_height);
+        let transform = Affine::scale_non_uniform(scale as f64, scale as f64)
+            * page.initial_transform(true).to_kurbo();
+        render_into(
             page,
             cache,
             &interpreter,
             &RenderSettings::default(),
-            &PixmapSettings {
-                x_scale: scale,
-                y_scale: scale,
-                bg_color: WHITE,
+            &mut scratch.context,
+            transform,
+        );
+        scratch.context.flush();
+
+        let mut pixels = vec![0u8; pixel_width as usize * pixel_height as usize * 4];
+        let target = PixmapMut::new(pixel_width, pixel_height, &mut pixels)
+            .expect("render buffer has a valid size");
+        scratch.context.render_with(
+            target,
+            &mut scratch.resources,
+            RasterizerSettings {
+                target_init: TargetInit::Clear(WHITE),
+                ..Default::default()
             },
-        )
+        );
+        pixels
     }))
     .map_err(|_| format!("rendering page {index} failed"))?;
 
     Ok(RenderedPage {
-        width: u32::from(pixmap.width()),
-        height: u32::from(pixmap.height()),
-        pixels: pixmap.data_as_u8_slice().to_vec(),
+        width: u32::from(pixel_width),
+        height: u32::from(pixel_height),
+        pixels,
     })
 }
