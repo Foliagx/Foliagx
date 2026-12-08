@@ -158,7 +158,7 @@ impl Root {
             .flex()
             .flex_none()
             .items_center()
-            .px(px(2.0))
+            .px(px(4.0))
             .occlude()
             .cursor(CursorStyle::PointingHand)
             .tooltip(move |_, cx| tooltip_view("PDF Colors · Ctrl Alt D", palette, cx))
@@ -189,7 +189,7 @@ impl Root {
             .flex()
             .flex_none()
             .items_center()
-            .gap(px(4.0))
+            .gap(px(6.0))
             .child(bar)
             .child(entry)
             .child(vibrancy)
@@ -320,8 +320,8 @@ impl Root {
             .w_full()
             .flex()
             .items_center()
-            .gap(px(2.0))
-            .px(px(8.0))
+            .gap(px(4.0))
+            .px(px(12.0))
             .border_b_1()
             .border_color(palette.border)
             .window_control_area(WindowControlArea::Drag)
@@ -467,7 +467,7 @@ impl Root {
             .flex()
             .flex_none()
             .items_center()
-            .gap(px(2.0))
+            .gap(px(4.0))
             .child(icon_button(
                 weak.clone(),
                 "sidebar",
@@ -611,8 +611,8 @@ impl Root {
             div()
                 .flex()
                 .items_center()
-                .gap(px(2.0))
-                .mr(px(4.0))
+                .gap(px(4.0))
+                .mr(px(6.0))
                 .child(nav_button(
                     weak.clone(),
                     "prev-page",
@@ -642,7 +642,7 @@ impl Root {
             .flex()
             .flex_none()
             .items_center()
-            .gap(px(2.0))
+            .gap(px(4.0))
             .ml_auto()
             .child(page_controls)
             .child(icon_button(
@@ -709,7 +709,7 @@ impl Root {
             .w_full()
             .flex()
             .items_center()
-            .px(px(8.0))
+            .px(px(12.0))
             .border_b_1()
             .border_color(palette.border)
             .window_control_area(WindowControlArea::Drag)

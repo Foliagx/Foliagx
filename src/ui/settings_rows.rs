@@ -36,7 +36,7 @@ impl Root {
             .flex()
             .flex_col()
             .overflow_scroll()
-            .pr(px(4.0));
+            .px(px(8.0));
         if searching {
             for category in CATEGORIES {
                 let rows = self.category_rows(category, cx, palette, &query);

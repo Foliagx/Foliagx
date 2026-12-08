@@ -128,9 +128,9 @@ pub fn render_sidebar(data: &SidebarData, tab: SidebarTab) -> impl IntoElement {
             div()
                 .flex()
                 .items_center()
-                .gap(px(2.0))
+                .gap(px(4.0))
                 .h(px(36.0))
-                .px(px(6.0))
+                .px(px(8.0))
                 .border_b_1()
                 .border_color(palette.border)
                 .child(tab_button(

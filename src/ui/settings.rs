@@ -575,7 +575,7 @@ impl Root {
                     .flex()
                     .items_center()
                     .justify_end()
-                    .gap(px(6.0))
+                    .gap(px(8.0))
                     .child(text_button(
                         apply_root,
                         "apply-settings-json",

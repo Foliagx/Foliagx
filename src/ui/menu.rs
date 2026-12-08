@@ -89,7 +89,7 @@ pub fn panel(
     let menu = div()
         .id(format!("popover-{id}"))
         .w(px(width))
-        .p(px(4.0))
+        .p(px(6.0))
         .flex()
         .flex_col()
         .bg(palette.opaque_panel())
@@ -106,7 +106,7 @@ pub fn panel(
         .children(entries.into_iter().map(|entry| {
             match entry {
                 MenuEntry::Section(label) => div()
-                    .px(px(8.0))
+                    .px(px(10.0))
                     .pt(px(6.0))
                     .pb(px(4.0))
                     .text_xs()
@@ -131,7 +131,7 @@ pub fn panel(
                         .id(format!("popover-{id}-{label}"))
                         .w_full()
                         .h(px(26.0))
-                        .px(px(6.0))
+                        .px(px(8.0))
                         .flex()
                         .items_center()
                         .gap(px(6.0))
