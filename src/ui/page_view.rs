@@ -1,16 +1,16 @@
-use std::sync::{Arc, Mutex};
+use std::{collections::HashMap, sync::{Arc, Mutex}};
 
 use gpui::{
     AnyElement, App, InteractiveElement, IntoElement, ParentElement, SharedString, Styled,
     WeakEntity, Window, div, img, px,
 };
-use swiftleaf::pdf::annotations::Annotation;
+use swiftleaf::pdf::annotations::{Annotation, PdfRect};
 use swiftleaf::pdf::{PdfDocument, SearchHit};
 
 use crate::theme::Palette;
 
 use super::{
-    annotation::{OverlayData, overlay, text_overlay},
+    annotation::{OverlayData, overlay, screen_rect, text_overlay},
     page_cache::{ImageKey, PageCache, PREVIEW_SCALE, RenderKey, to_render_image},
     root::Root,
 };
@@ -41,6 +41,8 @@ pub struct PageViewData {
     pub annotations: Vec<Annotation>,
     pub annotation_draft: Option<Annotation>,
     pub annotation_selected: Option<u64>,
+    /// Text selection highlight rects in CropBox space, keyed by page.
+    pub selection_spans: HashMap<usize, Vec<PdfRect>>,
 }
 
 impl PageViewData {
@@ -175,6 +177,25 @@ pub fn render_page_item(
                     data.palette.highlight
                 }),
         );
+    }
+
+    // Text selection highlight: CropBox rects mapped through the same
+    // pipeline as annotation overlays (intrinsic rotation + user rotation
+    // + render scale), so highlights track the drawn page exactly.
+    let page_space = page_geometry.space();
+    if let Some(rects) = data.selection_spans.get(&index) {
+        for rect in rects {
+            let screen = screen_rect(*rect, page_space, data.rotation, page_geometry, data.scale);
+            page = page.child(
+                div()
+                    .absolute()
+                    .left(px(screen.x))
+                    .top(px(screen.y))
+                    .w(px(screen.w))
+                    .h(px(screen.h))
+                    .bg(data.palette.selection),
+            );
+        }
     }
 
     let label = SharedString::from(format!("{}", index + 1));

@@ -6,11 +6,12 @@ use std::{
 };
 
 use gpui::{
-    AppContext, ClipboardItem, Context, ExternalPaths, IntoElement, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, PathPromptOptions, ScrollHandle, ScrollWheelEvent, Styled,
-    Window, div, px,
+    AppContext, ClipboardItem, Context, ExternalPaths, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, PathPromptOptions, ScrollHandle, ScrollWheelEvent,
+    Window, px,
 };
 use swiftleaf::pdf::annotations::PdfRect;
+
 use swiftleaf::pdf::{OpenError, PdfDocument};
 
 use crate::{actions::*, recent::config_dir};
@@ -322,6 +323,7 @@ impl Root {
         }
         self.current_page = page.min(count - 1);
         self.selection = None;
+        self.selection_spans.clear();
         match self.mode {
             ViewMode::Continuous => {
                 self.continuous_scroll
@@ -522,6 +524,79 @@ impl Root {
         }
     }
 
+    /// Derives the per-page highlighted text rects from the current
+    /// selection rect by intersecting it with each page's text spans.
+    /// Rects are stored in CropBox space; rendering maps them through
+    /// `screen_rect` with the live rotation and scale. A span counts as
+    /// selected when the selection covers at least half its height, and is
+    /// clipped horizontally to the selection, matching normal text-select
+    /// behaviour.
+    pub(crate) fn update_selection_spans(&mut self) {
+        self.selection_spans.clear();
+        let Some(selection) = self.selection else {
+            return;
+        };
+        if (selection.start.x - selection.end.x).abs() < px(2.0)
+            && (selection.start.y - selection.end.y).abs() < px(2.0)
+        {
+            return;
+        }
+        let Some(document) = self.document.clone() else {
+            return;
+        };
+        let handle = self.active_scroll_handle();
+        let bounds = handle.bounds();
+        let offset = handle.offset();
+        let scale = self.render_scale();
+        let left = f32::from(selection.start.x.min(selection.end.x) - bounds.origin.x + offset.x);
+        let right = f32::from(selection.start.x.max(selection.end.x) - bounds.origin.x + offset.x);
+        let top = f32::from(selection.start.y.min(selection.end.y) - bounds.origin.y + offset.y);
+        let bottom = f32::from(selection.start.y.max(selection.end.y) - bounds.origin.y + offset.y);
+        let rotation = self.rotation;
+        for index in 0..document.page_count() {
+            let Some(item) = handle.bounds_for_item(index) else {
+                continue;
+            };
+            let page = document.page(index);
+            let space = page.space();
+            let (page_w, page_h) = if rotation.is_multiple_of(2) {
+                (page.width * scale, page.height * scale)
+            } else {
+                (page.height * scale, page.width * scale)
+            };
+            let image_left = f32::from(item.origin.x) + (f32::from(item.size.width) - page_w) / 2.0;
+            let image_top = f32::from(item.origin.y) + (f32::from(item.size.height) - page_h) / 2.0;
+            let sel_left = ((left - image_left) / scale).max(0.0);
+            let sel_top = ((top - image_top) / scale).max(0.0);
+            let sel_right = ((right - image_left) / scale).min(space.width());
+            let sel_bottom = ((bottom - image_top) / scale).min(space.height());
+            if sel_right <= sel_left || sel_bottom <= sel_top {
+                continue;
+            }
+            // Map both corners into CropBox space; rotation makes the
+            // corners trade places, so normalise into an axis-aligned rect.
+            let (ax, ay) = page_point(sel_left, sel_top, space, rotation, page, scale);
+            let (bx, by) = page_point(sel_right, sel_bottom, space, rotation, page, scale);
+            let sel = PdfRect::new(ax.min(bx), ay.min(by), (bx - ax).abs(), (by - ay).abs());
+            let mut rects: Vec<PdfRect> = Vec::new();
+            for span in document.text_spans(index) {
+                let span = space.from_media(PdfRect::new(span.x, span.y, span.width, span.height));
+                let Some(overlap) = span.intersection(sel) else {
+                    continue;
+                };
+                if overlap.h < span.h * 0.5 || overlap.w < 0.5 {
+                    continue;
+                }
+                let x = span.x.max(sel.x);
+                let x1 = span.right().min(sel.right());
+                rects.push(PdfRect::new(x, span.y, x1 - x, span.h));
+            }
+            if !rects.is_empty() {
+                self.selection_spans.insert(index, rects);
+            }
+        }
+    }
+
     pub(crate) fn mouse_down(
         &mut self,
         event: &MouseDownEvent,
@@ -535,6 +610,7 @@ impl Root {
             start: event.position,
             end: event.position,
         });
+        self.update_selection_spans();
         cx.notify();
     }
 
@@ -555,6 +631,7 @@ impl Root {
             && let Some(selection) = self.selection.as_mut()
         {
             selection.end = event.position;
+            self.update_selection_spans();
             cx.notify();
         }
     }
@@ -718,29 +795,6 @@ impl Root {
         cx.write_to_clipboard(ClipboardItem::new_string(text));
     }
 
-    pub(crate) fn selection_overlay(&self, handle: ScrollHandle) -> Option<impl IntoElement> {
-        let selection = self.selection?;
-        if (selection.start.x - selection.end.x).abs() < px(1.0)
-            && (selection.start.y - selection.end.y).abs() < px(1.0)
-        {
-            return None;
-        }
-        let bounds = handle.bounds();
-        let offset = handle.offset();
-        let left = selection.start.x.min(selection.end.x) - bounds.origin.x + offset.x;
-        let top = selection.start.y.min(selection.end.y) - bounds.origin.y + offset.y;
-        let width = (selection.start.x - selection.end.x).abs();
-        let height = (selection.start.y - selection.end.y).abs();
-        Some(
-            div()
-                .absolute()
-                .left(left)
-                .top(top)
-                .w(width)
-                .h(height)
-                .bg(self.palette.selection),
-        )
-    }
 }
 
 fn clipped_span_text(text: &str, from: f32, to: f32) -> String {

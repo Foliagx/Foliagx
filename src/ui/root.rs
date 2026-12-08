@@ -1,5 +1,6 @@
 use std::{
     cell::RefCell,
+    collections::HashMap,
     path::PathBuf,
     rc::Rc,
     sync::{Arc, Mutex},
@@ -12,6 +13,7 @@ use gpui::{
     ParentElement, Render, ScrollHandle, SharedString, StatefulInteractiveElement, Styled,
     UniformListScrollHandle, Window, canvas, div, px, uniform_list,
 };
+use swiftleaf::pdf::annotations::PdfRect;
 use swiftleaf::pdf::{PdfDocument, SearchHit};
 
 use crate::{
@@ -160,6 +162,9 @@ pub struct Root {
     pub(crate) single_scroll: ScrollHandle,
     pub(crate) thumb_scroll: UniformListScrollHandle,
     pub(crate) selection: Option<SelectionRect>,
+    /// Text selection as CropBox-space rects per page, derived from the
+    /// selection rect by intersecting it with the page's text spans.
+    pub(crate) selection_spans: HashMap<usize, Vec<PdfRect>>,
     pub(crate) track_bounds: TrackBounds,
     pub(crate) scrollbar_drag: bool,
     pub(crate) scrollbar_hover: Option<f32>,
@@ -327,6 +332,7 @@ impl Root {
             single_scroll: ScrollHandle::new(),
             thumb_scroll: UniformListScrollHandle::new(),
             selection: None,
+            selection_spans: HashMap::new(),
             track_bounds: Rc::new(RefCell::new(None)),
             scrollbar_drag: false,
             scrollbar_hover: None,
@@ -451,6 +457,7 @@ impl Root {
         self.zoom = zoom.clamp(0.1, 8.0);
         self.fit_mode = FitMode::None;
         self.selection = None;
+        self.selection_spans.clear();
     }
 
     pub(crate) fn item_height(&self) -> f32 {
@@ -629,11 +636,11 @@ impl Render for Root {
                     .unwrap_or_default(),
                 annotation_draft: self.annotation.draft.clone(),
                 annotation_selected: self.annotation.selected,
+                selection_spans: self.selection_spans.clone(),
             };
             let item_height = view.item_height;
             let canvas_view = view.clone();
-            let scroll_handle = self.active_scroll_handle();
-            let selection_overlay = self.selection_overlay(scroll_handle);
+
 
             let scroll_area = match self.mode {
                 ViewMode::Continuous => {
@@ -657,7 +664,7 @@ impl Render for Root {
                         .on_mouse_up(MouseButton::Left, cx.listener(Self::mouse_up))
                         .on_mouse_up_out(MouseButton::Left, cx.listener(Self::mouse_up))
                         .child(list)
-                        .children(selection_overlay)
+
                 }
                 ViewMode::Single => {
                     let page = render_page_item(self.current_page, &canvas_view, window, cx);
@@ -680,7 +687,7 @@ impl Render for Root {
                                 .justify_center()
                                 .child(page),
                         )
-                        .children(selection_overlay)
+
                 }
             };
             let annotation_bar: Option<gpui::AnyElement> =
