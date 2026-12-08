@@ -237,11 +237,13 @@ pub(crate) fn keybinding_rows(commands: &CommandStore) -> Vec<(SharedString, Sha
 impl Root {
     /// Switches settings categories with a panel height transition: the
     /// wrapper locks at the old natural height, the canvas measures the new
-    /// content's height on the next frame, then the panel grows or shrinks
-    /// smoothly to it.
+    /// content's height on the next frame (its paint callback runs during
+    /// that frame), then the panel grows or shrinks smoothly to it — no
+    /// fixed wait in between.
     pub(crate) fn select_settings_category(
         &mut self,
         category: SettingsCategory,
+        window: &mut gpui::Window,
         cx: &mut Context<Self>,
     ) {
         if self.settings_category == category {
@@ -256,13 +258,9 @@ impl Root {
         cx.notify();
         if self.settings_panel_locked.is_some() {
             let weak = cx.weak_entity();
-            cx.spawn(async move |_, app| {
-                app.background_executor()
-                    .timer(Duration::from_millis(60))
-                    .await;
+            window.on_next_frame(move |_, app| {
                 let _ = weak.update(app, |root, cx| root.begin_settings_panel_anim(cx));
-            })
-            .detach();
+            });
         }
     }
 

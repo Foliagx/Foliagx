@@ -138,9 +138,9 @@ impl Root {
                     } else {
                         Vec::new()
                     })
-                    .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                    .on_mouse_down(MouseButton::Left, move |_, window, cx| {
                         let _ = weak.update(cx, |root, cx| {
-                            root.select_settings_category(category, cx)
+                            root.select_settings_category(category, window, cx)
                         });
                     })
                     .child(category.label()),
