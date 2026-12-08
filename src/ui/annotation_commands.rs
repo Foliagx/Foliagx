@@ -30,7 +30,19 @@ impl Root {
         cx.notify();
     }
 
-    fn pointer_page(&self, position: Point<Pixels>) -> Option<PointerPage> {
+    /// Maps a window position onto the page underneath it, returning
+    /// `(page, (x, y) in CropBox space, (x, y) in item-local px)`.
+    ///
+    /// `bounds_for_item` reports layout coordinates *without* the scroll
+    /// offset applied (gpui records them before `with_element_offset`), so
+    /// the pointer must first be converted into content coordinates
+    /// (window − viewport origin + scroll offset). Skipping that conversion
+    /// is what made annotations land in the wrong place after scrolling.
+    ///
+    /// When `clamp_to` is `Some(page)`, the pointer is forced onto that page
+    /// with the position clamped to its bounds, so dragging past a page edge
+    /// keeps drawing on the page the drag started on.
+    fn pointer_page(&self, position: Point<Pixels>, clamp_to: Option<usize>) -> Option<PointerPage> {
         let document = self.document.as_ref()?;
         let handle = self.active_scroll_handle();
         let bounds = handle.bounds();
@@ -38,6 +50,7 @@ impl Root {
             return None;
         }
         let offset = handle.offset();
+        let content_x = (position.x - bounds.origin.x + offset.x).as_f32();
         let content_y = (position.y - bounds.origin.y + offset.y).as_f32();
         let index = match self.mode {
             ViewMode::Continuous => {
@@ -45,6 +58,7 @@ impl Root {
             }
             ViewMode::Single => self.current_page,
         };
+        let index = clamp_to.unwrap_or(index);
         if index >= document.page_count() {
             return None;
         }
@@ -58,8 +72,18 @@ impl Root {
         };
         let left = item.origin.x.as_f32() + (item.size.width.as_f32() - page_w) / 2.0;
         let top = item.origin.y.as_f32() + (item.size.height.as_f32() - page_h) / 2.0;
-        let local_x = position.x.as_f32() - left;
-        let local_y = position.y.as_f32() - top;
+        let right = left + page_w;
+        let bottom = top + page_h;
+        let local_x = if clamp_to.is_some() {
+            content_x.clamp(left, right) - left
+        } else {
+            content_x - left
+        };
+        let local_y = if clamp_to.is_some() {
+            content_y.clamp(top, bottom) - top
+        } else {
+            content_y - top
+        };
         let (x, y) =
             annotation::page_point(local_x, local_y, page.space(), self.rotation, page, scale);
         Some((index, (x, y), (local_x, local_y)))
@@ -77,7 +101,8 @@ impl Root {
         if event.button != MouseButton::Left {
             return false;
         }
-        let Some((page, (x, y), (local_x, local_y))) = self.pointer_page(event.position) else {
+        let Some((page, (x, y), (local_x, local_y))) = self.pointer_page(event.position, None)
+        else {
             return false;
         };
         let Some(document) = self.document.clone() else {
@@ -188,12 +213,11 @@ impl Root {
         if event.pressed_button != Some(MouseButton::Left) {
             return true;
         }
-        let Some((page, (x, y), _)) = self.pointer_page(event.position) else {
+        // Clamp to the page the drag started on so strokes and shapes
+        // survive the pointer wandering onto a neighbouring page.
+        let Some((_, (x, y), _)) = self.pointer_page(event.position, Some(drag.page)) else {
             return true;
         };
-        if page != drag.page {
-            return true;
-        }
         if let Some(draft) = self.annotation.draft.as_mut() {
             match draft.kind {
                 AnnotationKind::Ink => {
