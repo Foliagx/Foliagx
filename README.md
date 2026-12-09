@@ -40,24 +40,10 @@ Download a release artifact for your platform. Every tagged release publishes a 
 
 ### macOS
 
-The release archive contains one universal executable. Extract it into a stable location and launch it from the shell:
-
 ```sh
-mkdir -p ~/.local/swiftleaf ~/.local/bin
-tar -xzf swiftleaf-universal-apple-darwin.tar.gz -C ~/.local/swiftleaf
-xattr -d com.apple.quarantine ~/.local/swiftleaf/swiftleaf 2>/dev/null || true
-~/.local/swiftleaf/swiftleaf
+tar -xzf swiftleaf-universal-apple-darwin.tar.gz
+./swiftleaf
 ```
-
-To launch it by name from any directory, symlink the binary and put `~/.local/bin` on your `PATH`:
-
-```sh
-ln -sf ~/.local/swiftleaf/swiftleaf ~/.local/bin/swiftleaf
-export PATH="$HOME/.local/bin:$PATH"
-swiftleaf
-```
-
-Add the `export` line to `~/.zshrc` for future shells. The app runs in the foreground and keeps the terminal attached; append `>/dev/null 2>&1 &` if you want to close the terminal. The `xattr` step removes the quarantine flag macOS adds to downloaded unsigned binaries.
 
 ### Windows
 

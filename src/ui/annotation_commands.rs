@@ -682,7 +682,7 @@ impl Root {
         cx: &mut Context<Self>,
     ) {
         match id {
-            "annotate" => {
+            "annotate" if annotation::ANNOTATIONS_ENABLED => {
                 let tool = if self.annotation.is_active() {
                     None
                 } else {
