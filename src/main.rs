@@ -7,8 +7,7 @@ mod ui;
 use std::path::PathBuf;
 
 use gpui::{
-    App, AppContext, Bounds, KeyBinding, SharedString, TitlebarOptions, WindowBounds,
-    WindowOptions, px, size,
+    App, AppContext, Bounds, KeyBinding, TitlebarOptions, WindowBounds, WindowOptions, px, size,
 };
 use gpui_platform::application;
 
@@ -156,7 +155,7 @@ fn main() {
                         .into(),
                     titlebar: Some(TitlebarOptions {
                         appears_transparent: true,
-                        title: Some(SharedString::from("Swiftleaf")),
+                        title: None,
                         traffic_light_position: None,
                     }),
                     ..Default::default()
