@@ -30,6 +30,7 @@ vibrancy: opaque | transparent | blurred | mica\n\
 vibrancy_opacity: 0.1 - 1.0\n\
 font_family: system | plex-sans | plex-serif | jetbrains-mono\n\
 font_size: 12 - 18\n\
+accent: #rrggbb or empty for the theme default\n\
 progress_bar: true | false\n\
 animations: true | false\n\
 thumbnail_width: 160 - 320\n\
@@ -235,63 +236,19 @@ pub(crate) fn keybinding_rows(commands: &CommandStore) -> Vec<(SharedString, Sha
 }
 
 impl Root {
-    /// Switches settings categories with a panel height transition: the
-    /// wrapper locks at the old natural height, the canvas measures the new
-    /// content's height on the next frame (its paint callback runs during
-    /// that frame), then the panel grows or shrinks smoothly to it — no
-    /// fixed wait in between.
+    /// Switches the visible settings category. Only the category content
+    /// animates; the panel keeps its natural height and the window never
+    /// resizes.
     pub(crate) fn select_settings_category(
         &mut self,
         category: SettingsCategory,
-        window: &mut gpui::Window,
+        _window: &mut gpui::Window,
         cx: &mut Context<Self>,
     ) {
         if self.settings_category == category {
             return;
         }
-        if self.settings.animations && self.settings_panel_anim.is_none() {
-            if let Some(bounds) = *self.settings_panel_bounds.borrow() {
-                self.settings_panel_locked = Some(bounds.size.height.as_f32());
-            }
-        }
         self.settings_category = category;
-        cx.notify();
-        if self.settings_panel_locked.is_some() {
-            let weak = cx.weak_entity();
-            window.on_next_frame(move |_, app| {
-                let _ = weak.update(app, |root, cx| root.begin_settings_panel_anim(cx));
-            });
-        }
-    }
-
-    fn begin_settings_panel_anim(&mut self, cx: &mut Context<Self>) {
-        let Some(from) = self.settings_panel_locked.take() else {
-            return;
-        };
-        let measured = self
-            .settings_panel_bounds
-            .borrow()
-            .map(|bounds| bounds.size.height.as_f32());
-        if let Some(to) = measured
-            && (to - from).abs() > 1.0
-        {
-            self.settings_panel_anim_epoch = self.settings_panel_anim_epoch.wrapping_add(1);
-            let epoch = self.settings_panel_anim_epoch;
-            self.settings_panel_anim = Some((from, to, epoch));
-            let weak = cx.weak_entity();
-            cx.spawn(async move |_, app| {
-                app.background_executor()
-                    .timer(Duration::from_millis(240))
-                    .await;
-                let _ = weak.update(app, |root, cx| {
-                    if root.settings_panel_anim_epoch == epoch {
-                        root.settings_panel_anim = None;
-                        cx.notify();
-                    }
-                });
-            })
-            .detach();
-        }
         cx.notify();
     }
 
@@ -329,8 +286,6 @@ impl Root {
         self.show_settings = false;
         self.slider_drag = None;
         self.open_menu = None;
-        self.settings_panel_locked = None;
-        self.settings_panel_anim = None;
         window.focus(&self.focus.clone(), cx);
         // Keep the overlay mounted for its exit animation.
         if self.settings.animations && !self.settings_closing {
@@ -376,6 +331,13 @@ impl Root {
                 self.pending_background_apply = true;
             }
             self.refresh_palette(cx);
+            let seeded = self
+                .settings
+                .accent
+                .clone()
+                .unwrap_or_else(|| crate::theme::hex(self.palette.accent));
+            self.accent_field
+                .update(cx, |field, cx| field.set_text(seeded, cx));
         }
         true
     }
@@ -504,6 +466,39 @@ impl Root {
         if let Ok(value) = cleaned.parse::<f32>() {
             self.apply_appearance(value / 100.0, false, cx);
         }
+    }
+
+    /// Typed accent color; applied as soon as it is a complete hex value so
+    /// the progress bar, sliders, and marks update while the user edits.
+    pub(crate) fn on_accent_text_changed(&mut self, text: &str, cx: &mut Context<Self>) {
+        let trimmed = text.trim();
+        if trimmed.is_empty() {
+            if self.settings.accent.take().is_some() {
+                self.save_settings();
+                self.refresh_palette(cx);
+            }
+            return;
+        }
+        let Some(color) = crate::theme::parse_hex(trimmed) else {
+            return;
+        };
+        let hex = crate::theme::hex(color);
+        if self.settings.accent.as_deref() != Some(hex.as_str()) {
+            self.settings.accent = Some(hex);
+            self.save_settings();
+            self.refresh_palette(cx);
+        }
+    }
+
+    pub(crate) fn reset_accent(&mut self, cx: &mut Context<Self>) {
+        let changed = self.settings.accent.take().is_some();
+        if changed {
+            self.save_settings();
+            self.refresh_palette(cx);
+        }
+        let default = crate::theme::hex(Palette::for_theme(self.theme).accent);
+        self.accent_field
+            .update(cx, |field, cx| field.set_text(default, cx));
     }
 
     pub(crate) fn open_json_editor(&mut self, cx: &mut Context<Self>) {
@@ -752,7 +747,8 @@ impl Root {
 
     pub(crate) fn refresh_palette(&mut self, cx: &mut Context<Self>) {
         self.palette = Palette::for_theme(self.theme)
-            .with_vibrancy(self.vibrancy, self.settings.vibrancy_opacity());
+            .with_vibrancy(self.vibrancy, self.settings.vibrancy_opacity())
+            .with_accent(self.settings.accent_color());
         let palette = self.palette;
         for field in [
             &self.search_field,
@@ -760,6 +756,8 @@ impl Root {
             &self.password_field,
             &self.page_field,
             &self.settings_search,
+            &self.appearance_field,
+            &self.accent_field,
         ] {
             field.update(cx, |field, cx| field.set_palette(palette, cx));
         }

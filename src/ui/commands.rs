@@ -1,32 +1,30 @@
 use std::{
     path::{Path, PathBuf},
     process::Command,
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicU8, Ordering},
+    },
     time::Duration,
 };
 
-use std::collections::HashMap;
-
 use gpui::{
-    AppContext, ClipboardItem, Context, ExternalPaths, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, PathPromptOptions, ScrollHandle, ScrollWheelEvent,
-    Window, px,
+    AppContext, ClipboardItem, Context, ExternalPaths, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, PathPromptOptions, ScrollHandle, ScrollWheelEvent, Window, px,
 };
-use swiftleaf::pdf::annotations::PdfRect;
 
 use swiftleaf::pdf::{OpenError, PdfDocument};
 
 use crate::{actions::*, recent::config_dir};
 
 use super::{
-    annotation::page_point,
     page_cache::{
-        ImageKey, RenderKey, page_at_offset, prefetch_pages, to_render_image, to_rgba_image,
-        PREVIEW_SCALE,
+        ImageKey, PREVIEW_SCALE, RenderKey, page_at_offset, prefetch_pages, to_render_image,
+        to_rgba_image,
     },
-    page_view::SelectionRect,
     root::{FitMode, Root, ViewMode},
     sidebar::SidebarTab,
+    text_selection::{self, Caret, CursorTool, HandDrag, TextSelectionState},
 };
 
 const PREFETCH_RADIUS: usize = 6;
@@ -178,11 +176,39 @@ impl Root {
         let epoch = self.open_epoch.wrapping_add(1);
         self.open_epoch = epoch;
         self.opening = true;
+        self.open_bar_hold = false;
+        self.open_progress = 0;
+        self.open_progress_from = 0;
         let password = password.map(str::to_owned);
         let open_path = path.clone();
         let weak = cx.weak_entity();
-        let task =
-            cx.background_spawn(async move { PdfDocument::open(&open_path, password.as_deref()) });
+        let progress = Arc::new(AtomicU8::new(0));
+        let open_progress = progress.clone();
+        let task = cx.background_spawn(async move {
+            PdfDocument::open_with_progress(&open_path, password.as_deref(), &open_progress)
+        });
+        let poll_progress = progress.clone();
+        let poll_weak = weak.clone();
+        cx.spawn(async move |_, app| {
+            loop {
+                app.background_executor()
+                    .timer(Duration::from_millis(100))
+                    .await;
+                let running = poll_weak
+                    .update(app, |root, cx| {
+                        if root.open_epoch != epoch || !root.opening {
+                            return false;
+                        }
+                        root.set_open_progress(poll_progress.load(Ordering::Relaxed), cx);
+                        true
+                    })
+                    .unwrap_or(false);
+                if !running {
+                    break;
+                }
+            }
+        })
+        .detach();
         cx.spawn(async move |_, app| {
             let result = task.await;
             let _ = weak.update(app, |root, cx| {
@@ -201,7 +227,29 @@ impl Root {
         result: Result<PdfDocument, OpenError>,
         cx: &mut Context<Self>,
     ) {
+        let was_opening = self.opening;
         self.opening = false;
+        if was_opening {
+            // Let the bar visibly finish at 100% before it disappears, so a
+            // fast open still reads as a completed progress rather than a
+            // bar that vanished part-way.
+            self.set_open_progress(100, cx);
+            self.open_bar_hold = true;
+            let epoch = self.open_epoch;
+            let weak = cx.weak_entity();
+            cx.spawn(async move |_, app| {
+                app.background_executor()
+                    .timer(Duration::from_millis(260))
+                    .await;
+                let _ = weak.update(app, |root, cx| {
+                    if root.open_epoch == epoch {
+                        root.open_bar_hold = false;
+                        cx.notify();
+                    }
+                });
+            })
+            .detach();
+        }
         match result {
             Ok(document) => {
                 self.document = Some(Arc::new(document));
@@ -218,7 +266,7 @@ impl Root {
                 self.current_page = 0;
                 self.hits.clear();
                 self.active_hit = None;
-                self.selection = None;
+                self.clear_text_selection();
                 self.annotation.tool = None;
                 self.annotation.selected = None;
                 self.annotation.draft = None;
@@ -381,8 +429,7 @@ impl Root {
             return;
         }
         self.current_page = page.min(count - 1);
-        self.selection = None;
-        self.selection_spans.clear();
+        self.clear_text_selection();
         match self.mode {
             ViewMode::Continuous => {
                 self.continuous_scroll
@@ -587,76 +634,128 @@ impl Root {
         }
     }
 
-    /// Derives the per-page highlighted text rects from the current
-    /// selection rect by intersecting it with each page's text spans.
-    /// Geometry is captured on the UI thread (item bounds are only valid
-    /// while the list is laid out); the span math — including any first
-    /// text-layer extraction — runs in the background so large documents
-    /// never freeze the UI. Rects are stored in CropBox space; rendering
-    /// maps them through `screen_rect` with the live rotation and scale.
-    pub(crate) fn update_selection_spans(&mut self, cx: &mut Context<Self>) {
-        self.selection_spans.clear();
-        self.selection_epoch = self.selection_epoch.wrapping_add(1);
-        let Some(selection) = self.selection else {
-            return;
-        };
-        if (selection.start.x - selection.end.x).abs() < px(2.0)
-            && (selection.start.y - selection.end.y).abs() < px(2.0)
-        {
-            return;
+    /// Open an external URL with the system browser.
+    pub(crate) fn open_url(&mut self, url: &str, cx: &mut Context<Self>) {
+        let url = url.to_string();
+        let result = std::thread::spawn(move || {
+            #[cfg(target_os = "windows")]
+            {
+                Command::new("cmd")
+                    .args(["/c", "start", ""])
+                    .arg(&url)
+                    .status()
+                    .map(|_| ())
+            }
+            #[cfg(target_os = "macos")]
+            {
+                Command::new("open").arg(&url).status().map(|_| ())
+            }
+            #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+            {
+                Command::new("xdg-open").arg(&url).status().map(|_| ())
+            }
+        })
+        .join();
+        if !matches!(result, Ok(Ok(()))) {
+            self.show_error("Could not open link", cx);
         }
+    }
+
+    pub(crate) fn clear_text_selection(&mut self) {
+        self.text_selection = None;
+        self.selected_text.clear();
+        self.selection_spans.clear();
+    }
+
+    /// Pages whose rendered rectangle intersects the scroll viewport.
+    fn visible_pages(&self) -> Vec<usize> {
+        let Some(document) = self.document.as_ref() else {
+            return Vec::new();
+        };
+        if self.mode == ViewMode::Single {
+            return vec![self.current_page];
+        }
+        let bounds = self.active_scroll_handle().bounds();
+        let right = bounds.origin.x.as_f32() + bounds.size.width.as_f32();
+        let bottom = bounds.origin.y.as_f32() + bounds.size.height.as_f32();
+        let item_height = self.item_height();
+        (0..document.page_count())
+            .filter(|&index| {
+                self.page_rect_with_item_height(index, item_height)
+                    .is_some_and(|(left, top, width, height)| {
+                        left < right
+                            && left + width > bounds.origin.x.as_f32()
+                            && top < bottom
+                            && top + height > bounds.origin.y.as_f32()
+                    })
+            })
+            .collect()
+    }
+
+    fn start_text_selection(
+        &mut self,
+        position: gpui::Point<gpui::Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        self.clear_text_selection();
         let Some(document) = self.document.clone() else {
             return;
         };
-        let handle = self.active_scroll_handle();
-        let bounds = handle.bounds();
-        let offset = handle.offset();
-        let scale = self.render_scale();
-        let rotation = self.rotation;
-        let current = self.current_page;
-        let single = self.mode == ViewMode::Single;
-        let left = f32::from(selection.start.x.min(selection.end.x) - bounds.origin.x + offset.x);
-        let right = f32::from(selection.start.x.max(selection.end.x) - bounds.origin.x + offset.x);
-        let top = f32::from(selection.start.y.min(selection.end.y) - bounds.origin.y + offset.y);
-        let bottom = f32::from(selection.start.y.max(selection.end.y) - bounds.origin.y + offset.y);
-        let items: Vec<(usize, (f32, f32, f32, f32))> = (0..document.page_count())
-            .filter_map(|index| {
-                handle.bounds_for_item(index).map(|item| {
-                    (
-                        index,
-                        (
-                            f32::from(item.origin.x),
-                            f32::from(item.origin.y),
-                            f32::from(item.size.width),
-                            f32::from(item.size.height),
-                        ),
-                    )
-                })
-            })
-            .collect();
-        let epoch = self.selection_epoch;
-        let weak = cx.weak_entity();
-        let task = cx.background_spawn(async move {
-            compute_selection_spans(
-                &document,
-                (left, top, right, bottom),
-                &items,
-                scale,
-                rotation,
-                single,
-                current,
-            )
+        let pages = self.visible_pages();
+        if pages.is_empty() {
+            return;
+        }
+        let runs = text_selection::build_runs(&document, &pages);
+        if runs.is_empty() {
+            if !document.text_layer_ready() {
+                self.show_error("Text layer is still loading — try again in a moment", cx);
+            }
+            return;
+        }
+        let Some((page, (x, y), _)) = self.pointer_page(position, None) else {
+            return;
+        };
+        let Some(caret) = text_selection::caret_at(&runs, page, x, y) else {
+            return;
+        };
+        self.text_selection = Some(TextSelectionState {
+            anchor: caret,
+            focus: caret,
+            runs,
         });
-        cx.spawn(async move |_, app| {
-            let spans = task.await;
-            let _ = weak.update(app, |root, cx| {
-                if root.selection_epoch == epoch {
-                    root.selection_spans = spans;
-                    cx.notify();
-                }
-            });
-        })
-        .detach();
+        cx.notify();
+    }
+
+    fn update_text_selection(&mut self, focus: Caret, cx: &mut Context<Self>) {
+        let Some(mut state) = self.text_selection.take() else {
+            return;
+        };
+        state.focus = focus;
+        let (rects, text) = text_selection::highlight(&state.runs, state.anchor, state.focus);
+        self.selection_spans = rects;
+        self.selected_text = text;
+        self.text_selection = Some(state);
+        cx.notify();
+    }
+
+    fn start_hand_drag(&mut self, event: &MouseDownEvent) {
+        let handle = self.active_scroll_handle();
+        self.hand_drag = Some(HandDrag {
+            start: event.position,
+            offset: handle.offset(),
+            handle,
+        });
+    }
+
+    fn move_hand_drag(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
+        let Some(drag) = self.hand_drag.clone() else {
+            return;
+        };
+        let max = drag.handle.max_offset();
+        let x = (drag.offset.x + (event.position.x - drag.start.x)).clamp(-max.x, px(0.0));
+        let y = (drag.offset.y + (event.position.y - drag.start.y)).clamp(-max.y, px(0.0));
+        drag.handle.set_offset(gpui::point(x, y));
+        cx.notify();
     }
 
     pub(crate) fn mouse_down(
@@ -665,15 +764,20 @@ impl Root {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if event.button != MouseButton::Left {
+            return;
+        }
         if self.annotation_mouse_down(event, window, cx) {
             return;
         }
-        self.selection = Some(SelectionRect {
-            start: event.position,
-            end: event.position,
-        });
-        self.update_selection_spans(cx);
-        cx.notify();
+        match self.cursor_tool {
+            CursorTool::Hand => {
+                self.clear_text_selection();
+                self.start_hand_drag(event);
+                cx.notify();
+            }
+            CursorTool::Text => self.start_text_selection(event.position, cx),
+        }
     }
 
     pub(crate) fn mouse_move(
@@ -689,12 +793,19 @@ impl Root {
             self.scrollbar_drag_move(event, cx);
             return;
         }
-        if event.pressed_button == Some(MouseButton::Left)
-            && let Some(selection) = self.selection.as_mut()
-        {
-            selection.end = event.position;
-            self.update_selection_spans(cx);
-            cx.notify();
+        if event.pressed_button != Some(MouseButton::Left) {
+            return;
+        }
+        if self.hand_drag.is_some() {
+            self.move_hand_drag(event, cx);
+            return;
+        }
+        let focus = self.text_selection.as_ref().and_then(|state| {
+            let (page, (x, y), _) = self.pointer_page(event.position, None)?;
+            text_selection::caret_at(&state.runs, page, x, y)
+        });
+        if let Some(focus) = focus {
+            self.update_text_selection(focus, cx);
         }
     }
 
@@ -707,6 +818,18 @@ impl Root {
         if self.annotation_mouse_up(cx) {
             self.scrollbar_drag_end(cx);
             return;
+        }
+        if self.hand_drag.take().is_some() {
+            self.scrollbar_drag_end(cx);
+            cx.notify();
+            return;
+        }
+        let empty_click = self
+            .text_selection
+            .as_ref()
+            .is_some_and(|state| state.anchor == state.focus);
+        if empty_click {
+            self.clear_text_selection();
         }
         self.scrollbar_drag_end(cx);
         cx.notify();
@@ -769,187 +892,19 @@ impl Root {
     }
 
     pub(super) fn copy_selection(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
-        let Some(selection) = self.selection else {
-            self.show_error("No text selected", cx);
-            return;
-        };
-        let Some(document) = self.document.clone() else {
-            return;
-        };
-        let scale = self.render_scale();
-        let handle = self.active_scroll_handle();
-        let bounds = handle.bounds();
-        let offset = handle.offset();
-        let left = f32::from(selection.start.x.min(selection.end.x) - bounds.origin.x + offset.x);
-        let right = f32::from(selection.start.x.max(selection.end.x) - bounds.origin.x + offset.x);
-        let top = f32::from(selection.start.y.min(selection.end.y) - bounds.origin.y + offset.y);
-        let bottom = f32::from(selection.start.y.max(selection.end.y) - bounds.origin.y + offset.y);
-        let pages: Vec<usize> = match self.mode {
-            ViewMode::Continuous => (0..document.page_count()).collect(),
-            ViewMode::Single => vec![self.current_page],
-        };
-        if !document.text_layer_ready() {
-            // The background text-layer parse has not finished yet; blocking
-            // on it here would freeze the UI on large documents.
-            self.show_error("Text layer is still loading — try again in a moment", cx);
-            return;
-        }
-        let mut pieces: Vec<(usize, f32, f32, String)> = Vec::new();
-        for index in pages {
-            let Some(item) = handle.bounds_for_item(index) else {
-                continue;
-            };
-            let page = document.page(index);
-            let space = page.space();
-            let (page_w, page_h) = if self.rotation.is_multiple_of(2) {
-                (page.width * scale, page.height * scale)
+        if self.selected_text.is_empty() {
+            let loading = self.text_selection.is_some()
+                && !self
+                    .document
+                    .as_ref()
+                    .is_some_and(|document| document.text_layer_ready());
+            if loading {
+                self.show_error("Text layer is still loading — try again in a moment", cx);
             } else {
-                (page.height * scale, page.width * scale)
-            };
-            let image_left = f32::from(item.origin.x) + (f32::from(item.size.width) - page_w) / 2.0;
-            let image_top = f32::from(item.origin.y) + (f32::from(item.size.height) - page_h) / 2.0;
-            let (first_x, first_y) = page_point(
-                left - image_left,
-                top - image_top,
-                space,
-                self.rotation,
-                page,
-                scale,
-            );
-            let (last_x, last_y) = page_point(
-                right - image_left,
-                bottom - image_top,
-                space,
-                self.rotation,
-                page,
-                scale,
-            );
-            let x0 = first_x.min(last_x);
-            let x1 = first_x.max(last_x);
-            let y0 = first_y.min(last_y);
-            let y1 = first_y.max(last_y);
-            if x1 <= x0 || y1 <= y0 {
-                continue;
+                self.show_error("No text selected", cx);
             }
-            for span in document.text_spans(index) {
-                let rect = space.from_media(PdfRect::new(span.x, span.y, span.width, span.height));
-                if rect.x >= x1 || rect.x + rect.w <= x0 || rect.y >= y1 || rect.y + rect.h <= y0 {
-                    continue;
-                }
-                let from = ((x0 - rect.x) / rect.w.max(1.0)).clamp(0.0, 1.0);
-                let to = ((x1 - rect.x) / rect.w.max(1.0)).clamp(0.0, 1.0);
-                let text = clipped_span_text(&span.text, from, to);
-                if !text.is_empty() {
-                    pieces.push((index, rect.y, rect.x, text));
-                }
-            }
-        }
-        pieces.sort_by(|a, b| {
-            a.0.cmp(&b.0)
-                .then(a.1.total_cmp(&b.1))
-                .then(a.2.total_cmp(&b.2))
-        });
-        let mut text = String::new();
-        for piece in pieces {
-            if !text.is_empty() {
-                text.push(' ');
-            }
-            text.push_str(&piece.3);
-        }
-        if text.is_empty() {
-            self.show_error("No text in selection", cx);
             return;
         }
-        cx.write_to_clipboard(ClipboardItem::new_string(text));
-    }
-
-}
-
-/// Background half of [`Root::update_selection_spans`]: maps the selection
-/// onto each laid-out page and intersects it with the page's text spans.
-/// A span counts as selected when the selection covers at least half its
-/// height, and is clipped horizontally to the selection, matching normal
-/// text-select behaviour. Uses `try_text_spans` so a still-parsing text
-/// layer yields no spans instead of blocking the worker.
-fn compute_selection_spans(
-    document: &PdfDocument,
-    sel_px: (f32, f32, f32, f32),
-    items: &[(usize, (f32, f32, f32, f32))],
-    scale: f32,
-    rotation: usize,
-    single: bool,
-    current: usize,
-) -> HashMap<usize, Vec<PdfRect>> {
-    let (left, top, right, bottom) = sel_px;
-    let mut result: HashMap<usize, Vec<PdfRect>> = HashMap::new();
-    for (index, (origin_x, origin_y, size_w, size_h)) in items {
-        if single && *index != current {
-            continue;
-        }
-        let page = document.page(*index);
-        let space = page.space();
-        let (page_w, page_h) = if rotation.is_multiple_of(2) {
-            (page.width * scale, page.height * scale)
-        } else {
-            (page.height * scale, page.width * scale)
-        };
-        let image_left = origin_x + (size_w - page_w) / 2.0;
-        let image_top = origin_y + (size_h - page_h) / 2.0;
-        let sel_left = ((left - image_left) / scale).max(0.0);
-        let sel_top = ((top - image_top) / scale).max(0.0);
-        let sel_right = ((right - image_left) / scale).min(space.width());
-        let sel_bottom = ((bottom - image_top) / scale).min(space.height());
-        if sel_right <= sel_left || sel_bottom <= sel_top {
-            continue;
-        }
-        // Map both corners into CropBox space; rotation makes the corners
-        // trade places, so normalise into an axis-aligned rect.
-        let (ax, ay) = page_point(sel_left, sel_top, space, rotation, page, scale);
-        let (bx, by) = page_point(sel_right, sel_bottom, space, rotation, page, scale);
-        let sel = PdfRect::new(ax.min(bx), ay.min(by), (bx - ax).abs(), (by - ay).abs());
-        let Some(spans) = document.try_text_spans(*index) else {
-            continue;
-        };
-        let mut rects: Vec<PdfRect> = Vec::new();
-        for span in spans {
-            let span = space.from_media(PdfRect::new(span.x, span.y, span.width, span.height));
-            let Some(overlap) = span.intersection(sel) else {
-                continue;
-            };
-            if overlap.h < span.h * 0.5 || overlap.w < 0.5 {
-                continue;
-            }
-            let x = span.x.max(sel.x);
-            let x1 = span.right().min(sel.right());
-            rects.push(PdfRect::new(x, span.y, x1 - x, span.h));
-        }
-        if !rects.is_empty() {
-            result.insert(*index, rects);
-        }
-    }
-    result
-}
-
-fn clipped_span_text(text: &str, from: f32, to: f32) -> String {
-    let chars: Vec<char> = text.chars().collect();
-    if chars.is_empty() {
-        return String::new();
-    }
-    let start = (from * chars.len() as f32).floor() as usize;
-    let end = ((to * chars.len() as f32).ceil() as usize).min(chars.len());
-    chars[start.min(end)..end].iter().collect()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::clipped_span_text;
-
-    #[test]
-    fn selection_clips_span_to_characters() {
-        assert_eq!(clipped_span_text("hello", 0.0, 1.0), "hello");
-        assert_eq!(clipped_span_text("hello", 0.0, 0.5), "hel");
-        assert_eq!(clipped_span_text("hello", 0.4, 0.8), "ll");
-        assert_eq!(clipped_span_text("hello", 0.8, 1.0), "o");
-        assert_eq!(clipped_span_text("你好", 0.0, 0.5), "你");
+        cx.write_to_clipboard(ClipboardItem::new_string(self.selected_text.clone()));
     }
 }

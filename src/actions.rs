@@ -42,6 +42,8 @@ actions!(
         DeleteAnnotation,
         ConfirmAnnotationText,
         CancelAnnotation,
+        TextTool,
+        HandTool,
         CloseSettings,
         ToggleEditor,
         EditorOpen,

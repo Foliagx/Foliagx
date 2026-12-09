@@ -1,10 +1,90 @@
 use super::{
     root::{FitMode, Root, ViewMode},
     sidebar::SidebarTab,
+    text_selection::CursorTool,
 };
 use crate::actions::*;
-use gpui::{Context, PathPromptOptions, Window};
+use gpui::{Context, KeyDownEvent, PathPromptOptions, Window};
+
 impl Root {
+    /// Bare-letter navigation (`n`/`p`/`g`/`shift-g`). These live on a key
+    /// listener instead of the static keymap: on Windows a static binding
+    /// fires before the IME and swallows pinyin keystrokes, breaking CJK
+    /// input in every text field. A listener only acts when no input field
+    /// is focused, so typing always reaches the IME first.
+    pub fn single_key_nav(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let modifiers = event.keystroke.modifiers;
+        if modifiers.control || modifiers.alt || modifiers.platform || modifiers.function {
+            return;
+        }
+        if self.document.is_none()
+            || self.show_settings
+            || self.show_json
+            || self.show_recent
+            || self.show_password
+            || self.input_focused(window, cx)
+        {
+            return;
+        }
+        let shift = modifiers.shift;
+        match event.keystroke.key.as_str() {
+            "n" if !shift => {
+                self.go_to_page(self.current_page + 1, window, cx);
+                cx.stop_propagation();
+            }
+            "p" if !shift => {
+                self.go_to_page(self.current_page.saturating_sub(1), window, cx);
+                cx.stop_propagation();
+            }
+            "g" if !shift => {
+                self.go_to_page(0, window, cx);
+                cx.stop_propagation();
+            }
+            "g" if shift => {
+                let last = self.page_count().saturating_sub(1);
+                self.go_to_page(last, window, cx);
+                cx.stop_propagation();
+            }
+            "v" if !shift => {
+                self.set_cursor_tool(CursorTool::Text, cx);
+                cx.stop_propagation();
+            }
+            "h" if !shift => {
+                self.set_cursor_tool(CursorTool::Hand, cx);
+                cx.stop_propagation();
+            }
+            _ => {}
+        }
+    }
+
+    pub(crate) fn set_cursor_tool(&mut self, tool: CursorTool, cx: &mut Context<Self>) {
+        // Text selection and the hand tool replace any active annotation
+        // tool; otherwise the annotation handler would swallow the drag.
+        let had_annotation = self.annotation.tool.is_some();
+        if had_annotation {
+            self.set_annotation_tool(None, cx);
+        }
+        if self.cursor_tool != tool || self.hand_drag.is_some() || had_annotation {
+            self.cursor_tool = tool;
+            self.hand_drag = None;
+            self.clear_text_selection();
+            cx.notify();
+        }
+    }
+
+    pub fn text_tool(&mut self, _: &TextTool, _window: &mut Window, cx: &mut Context<Self>) {
+        self.set_cursor_tool(CursorTool::Text, cx);
+    }
+
+    pub fn hand_tool(&mut self, _: &HandTool, _window: &mut Window, cx: &mut Context<Self>) {
+        self.set_cursor_tool(CursorTool::Hand, cx);
+    }
+
     pub fn open(&mut self, _: &Open, window: &mut Window, cx: &mut Context<Self>) {
         self.open_dialog(window, cx);
     }
@@ -104,7 +184,7 @@ impl Root {
 
     pub fn rotate(&mut self, _: &Rotate, _window: &mut Window, cx: &mut Context<Self>) {
         self.rotation = (self.rotation + 1) % 4;
-        self.selection = None;
+        self.clear_text_selection();
         cx.notify();
         self.prefetch_neighbors(cx);
     }
@@ -122,7 +202,7 @@ impl Root {
             ViewMode::Continuous => ViewMode::Single,
             ViewMode::Single => ViewMode::Continuous,
         };
-        self.selection = None;
+        self.clear_text_selection();
         cx.notify();
     }
 

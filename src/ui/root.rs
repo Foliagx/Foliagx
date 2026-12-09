@@ -1,6 +1,6 @@
 use std::{
     cell::RefCell,
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     path::PathBuf,
     rc::Rc,
     sync::{Arc, Mutex},
@@ -8,9 +8,9 @@ use std::{
 };
 
 use gpui::{
-    AnimationExt, App, AppContext, Bounds, Context, DispatchPhase, ExternalPaths, FocusHandle,
-    Focusable, FontFeatures, InteractiveElement, IntoElement, MouseButton, MouseMoveEvent,
-    MouseUpEvent, ParentElement, Pixels, Render, ScrollHandle, SharedString,
+    AnimationExt, App, AppContext, Context, CursorStyle, DispatchPhase, ExternalPaths,
+    FocusHandle, Focusable, FontFeatures, InteractiveElement, IntoElement, MouseButton,
+    MouseMoveEvent, MouseUpEvent, ParentElement, Render, ScrollHandle, SharedString,
     StatefulInteractiveElement, Styled, UniformListScrollHandle, Window, canvas, div, px,
     uniform_list,
 };
@@ -30,12 +30,13 @@ use super::{
     extensions::{CommandStore, PanelStore, ThemeRegistry, ThemeStore},
     info::{InfoData, InfoFields, panel as info_panel},
     page_cache::{PageCache, filter_key},
-    page_view::{PageViewData, SelectionRect, render_page_item},
+    page_view::{PageViewData, render_page_item},
     plugin::PluginStore,
     progress::TrackBounds,
     settings::{keybinding_rows, panel_registry},
-    sidebar::{SidebarData, SidebarTab, render_sidebar},
+    sidebar::{SidebarData, SidebarTab, current_outline_key, render_sidebar},
     text_field::TextField,
+    text_selection::{CursorTool, HandDrag, TextSelectionState},
 };
 
 const ERROR_DURATION: Duration = Duration::from_millis(2600);
@@ -117,6 +118,7 @@ pub struct Root {
     pub(crate) settings_category: super::settings::SettingsCategory,
     pub(crate) slider_drag: Option<(super::controls::SliderKind, super::controls::BoundsCell)>,
     pub(crate) appearance_field: gpui::Entity<TextField>,
+    pub(crate) accent_field: gpui::Entity<TextField>,
     pub(crate) json_field: gpui::Entity<TextField>,
     pub(crate) show_json: bool,
     pub(crate) open_menu: Option<&'static str>,
@@ -145,15 +147,17 @@ pub struct Root {
     pub(crate) prefetch_epoch: u64,
     pub(crate) render_notify_epoch: u64,
     pub(crate) open_epoch: u64,
-    /// Bumped whenever a selection is drawn; stale background span
-    /// computations are dropped so an older drag can't overwrite a newer one.
-    pub(crate) selection_epoch: u64,
     /// Bumped on every search edit; the debounced background search only
     /// applies its results if the epoch is still current.
     pub(crate) search_epoch: u64,
     /// True while a document is being parsed in the background; shows the
-    /// indeterminate progress bar under the toolbar.
+    /// progress bar under the toolbar.
     pub(crate) opening: bool,
+    /// Target and animation origin of the open progress bar (0-100).
+    pub(crate) open_progress: u8,
+    pub(crate) open_progress_from: u8,
+    /// Keeps the bar mounted briefly after opening so it can reach 100%.
+    pub(crate) open_bar_hold: bool,
     pub(crate) error: Option<SharedString>,
     pub(crate) error_epoch: u64,
     pub(crate) error_closing: bool,
@@ -173,9 +177,12 @@ pub struct Root {
     pub(crate) continuous_scroll: UniformListScrollHandle,
     pub(crate) single_scroll: ScrollHandle,
     pub(crate) thumb_scroll: UniformListScrollHandle,
-    pub(crate) selection: Option<SelectionRect>,
+    pub(crate) cursor_tool: CursorTool,
+    pub(crate) hand_drag: Option<HandDrag>,
+    pub(crate) text_selection: Option<TextSelectionState>,
+    pub(crate) selected_text: String,
     /// Text selection as CropBox-space rects per page, derived from the
-    /// selection rect by intersecting it with the page's text spans.
+    /// active text selection.
     pub(crate) selection_spans: HashMap<usize, Vec<PdfRect>>,
     pub(crate) track_bounds: TrackBounds,
     pub(crate) scrollbar_drag: bool,
@@ -185,18 +192,13 @@ pub struct Root {
     /// Overlay stays mounted for its exit animation after the close action.
     pub(crate) settings_closing: bool,
     pub(crate) json_closing: bool,
-    /// Settings panel resize transition: canvas measures the panel's natural
-    /// height each frame; switching categories locks the wrapper at the old
-    /// height, then animates to the measured new one once it lands.
-    pub(crate) settings_panel_bounds: Rc<RefCell<Option<Bounds<Pixels>>>>,
-    pub(crate) settings_panel_locked: Option<f32>,
-    pub(crate) settings_panel_anim: Option<(f32, f32, u64)>,
-    pub(crate) settings_panel_anim_epoch: u64,
     /// Thumbnail sidebar scrollbar: mirrors the main scrollbar's
     /// hover/drag/apply pattern from progress.rs.
     pub(crate) thumb_track_bounds: TrackBounds,
     pub(crate) thumb_scrollbar_drag: bool,
     pub(crate) thumb_scrollbar_hover: Option<f32>,
+    /// Collapsed outline rows, keyed by their stable path (`"0-2-1"`).
+    pub(crate) outline_collapsed: HashSet<String>,
 }
 
 impl Root {
@@ -210,7 +212,8 @@ impl Root {
             .palette_for(&settings.theme, vibrancy, settings.vibrancy_opacity())
             .unwrap_or_else(|| {
                 Palette::for_theme(theme).with_vibrancy(vibrancy, settings.vibrancy_opacity())
-            });
+            })
+            .with_accent(settings.accent_color());
         let weak = cx.weak_entity();
         let editor_root = weak.clone();
         let editor = cx.new(|cx| {
@@ -285,6 +288,23 @@ impl Root {
                 .borderless()
             })
         };
+        let accent_field = {
+            let weak = weak.clone();
+            cx.new(|cx| {
+                TextField::new(cx, palette, move |text, app| {
+                    let _ = weak.update(app, |root, cx| root.on_accent_text_changed(text, cx));
+                })
+                .placeholder("#ffffff")
+                .borderless()
+            })
+        };
+        accent_field.update(cx, |field, cx| {
+            let seeded = settings
+                .accent
+                .clone()
+                .unwrap_or_else(|| crate::theme::hex(palette.accent));
+            field.set_text(seeded, cx);
+        });
         let json_field = cx.new(|cx| TextField::new(cx, palette, |_, _| {}).multiline());
         // Seed the percent entry with the loaded appearance value.
         appearance_field.update(cx, |field, cx| {
@@ -313,6 +333,7 @@ impl Root {
             settings_category: super::settings::SettingsCategory::Appearance,
             slider_drag: None,
             appearance_field,
+            accent_field,
             json_field,
             show_json: false,
             open_menu: None,
@@ -337,9 +358,11 @@ impl Root {
             prefetch_epoch: 0,
             render_notify_epoch: 0,
             open_epoch: 0,
-            selection_epoch: 0,
             search_epoch: 0,
             opening: false,
+            open_progress: 0,
+            open_progress_from: 0,
+            open_bar_hold: false,
             error: None,
             error_epoch: 0,
             error_closing: false,
@@ -359,7 +382,10 @@ impl Root {
             continuous_scroll: UniformListScrollHandle::new(),
             single_scroll: ScrollHandle::new(),
             thumb_scroll: UniformListScrollHandle::new(),
-            selection: None,
+            cursor_tool: CursorTool::default(),
+            hand_drag: None,
+            text_selection: None,
+            selected_text: String::new(),
             selection_spans: HashMap::new(),
             track_bounds: Rc::new(RefCell::new(None)),
             scrollbar_drag: false,
@@ -367,13 +393,10 @@ impl Root {
             info_drag: None,
             settings_closing: false,
             json_closing: false,
-            settings_panel_bounds: Rc::new(RefCell::new(None)),
-            settings_panel_locked: None,
-            settings_panel_anim: None,
-            settings_panel_anim_epoch: 0,
             thumb_track_bounds: Rc::new(RefCell::new(None)),
             thumb_scrollbar_drag: false,
             thumb_scrollbar_hover: None,
+            outline_collapsed: HashSet::new(),
         };
         root.spawn_settings_watcher(cx);
         root
@@ -409,6 +432,13 @@ impl Root {
 
     pub(crate) fn toggle_recent(&mut self, cx: &mut Context<Self>) {
         self.show_recent = !self.show_recent;
+        cx.notify();
+    }
+
+    pub(crate) fn toggle_outline_collapsed(&mut self, key: String, cx: &mut Context<Self>) {
+        if !self.outline_collapsed.insert(key.clone()) {
+            self.outline_collapsed.remove(&key);
+        }
         cx.notify();
     }
 
@@ -460,6 +490,15 @@ impl Root {
         self.zoom * 96.0 / 72.0
     }
 
+    pub(crate) fn set_open_progress(&mut self, percent: u8, cx: &mut Context<Self>) {
+        let percent = percent.min(100);
+        if percent != self.open_progress {
+            self.open_progress_from = self.open_progress;
+            self.open_progress = percent;
+            cx.notify();
+        }
+    }
+
     pub(crate) fn show_error(&mut self, message: impl Into<String>, cx: &mut Context<Self>) {
         self.error_epoch += 1;
         let epoch = self.error_epoch;
@@ -491,8 +530,7 @@ impl Root {
     pub(crate) fn set_zoom(&mut self, zoom: f32) {
         self.zoom = zoom.clamp(0.1, 8.0);
         self.fit_mode = FitMode::None;
-        self.selection = None;
-        self.selection_spans.clear();
+        self.clear_text_selection();
     }
 
     pub(crate) fn item_height(&self) -> f32 {
@@ -511,6 +549,56 @@ impl Root {
             max_height = max_height.max(height);
         }
         max_height + 48.0
+    }
+
+    /// Window-space rectangle `(left, top, width, height)` of a page, in px.
+    ///
+    /// `uniform_list` lays every item out at [`Self::item_height`] and centers
+    /// the page inside it, so the rect is derived from the scroll offset.
+    /// `ScrollHandle::bounds_for_item` cannot be used here: `uniform_list`
+    /// computes its own visible items and never populates the handle's
+    /// `child_bounds`, so it always returns `None` in continuous mode.
+    pub(crate) fn page_rect_in_window(&self, index: usize) -> Option<(f32, f32, f32, f32)> {
+        let item_height = self.item_height();
+        self.page_rect_with_item_height(index, item_height)
+    }
+
+    /// Same as [`Self::page_rect_in_window`], with the (expensive) item height
+    /// passed in so callers iterating over many pages compute it once.
+    pub(crate) fn page_rect_with_item_height(
+        &self,
+        index: usize,
+        item_height: f32,
+    ) -> Option<(f32, f32, f32, f32)> {
+        let document = self.document.as_ref()?;
+        if index >= document.page_count() {
+            return None;
+        }
+        let handle = self.active_scroll_handle();
+        let bounds = handle.bounds();
+        if bounds.size.width.as_f32() <= 0.0 {
+            return None;
+        }
+        let offset = handle.offset();
+        let page = document.page(index);
+        let scale = self.render_scale();
+        let (page_w, page_h) = if self.rotation.is_multiple_of(2) {
+            (page.width * scale, page.height * scale)
+        } else {
+            (page.height * scale, page.width * scale)
+        };
+        let item_top = bounds.origin.y.as_f32()
+            + offset.y.as_f32()
+            + if self.mode == ViewMode::Continuous {
+                index as f32 * item_height
+            } else {
+                0.0
+            };
+        let left = bounds.origin.x.as_f32()
+            + offset.x.as_f32()
+            + (bounds.size.width.as_f32() - page_w) * 0.5;
+        let top = item_top + (item_height - page_h) * 0.5;
+        Some((left, top, page_w, page_h))
     }
 }
 
@@ -542,7 +630,8 @@ impl Render for Root {
             document.set_view_focus(self.current_page);
         }
         let weak = cx.weak_entity();
-        let annotation_visible = self.annotation.is_active() || self.annotation.selected.is_some();
+        let annotation_visible = super::annotation::ANNOTATIONS_ENABLED
+            && (self.annotation.is_active() || self.annotation.selected.is_some());
         self.sync_exit(Exit::Menu, self.open_menu.is_some(), cx);
         self.sync_exit(Exit::Recent, self.show_recent, cx);
         self.sync_exit(Exit::Search, self.show_search, cx);
@@ -592,9 +681,12 @@ impl Render for Root {
             .on_action(cx.listener(Self::delete_annotation))
             .on_action(cx.listener(Self::confirm_annotation_text))
             .on_action(cx.listener(Self::cancel_annotation))
+            .on_action(cx.listener(Self::text_tool))
+            .on_action(cx.listener(Self::hand_tool))
             .on_action(cx.listener(Self::save_document))
             .on_action(cx.listener(Self::save_document_as))
             .on_action(cx.listener(Self::open_tex))
+            .on_key_down(cx.listener(Self::single_key_nav))
             .on_drop::<ExternalPaths>(cx.listener(Self::on_drop))
             .on_mouse_move(cx.listener(|root, event: &MouseMoveEvent, window, cx| {
                 root.update_toolbar_reveal(event.position.y.into(), window, cx);
@@ -641,22 +733,21 @@ impl Render for Root {
         if let Some(family) = self.settings.font_family_name() {
             root_element = root_element.font_family(family);
         }
-        if self.opening {
-            // A large document can take many seconds to parse in the
-            // background; without this indicator the app looks frozen. The
-            // bar spans the full window width just under the toolbar.
-            root_element = root_element.child(
-                div()
-                    .absolute()
-                    .top(px(48.0))
-                    .left_0()
-                    .right_0()
-                    .child(progress_bar_full(
-                        "open-progress",
+        if self.opening || self.open_bar_hold {
+            // A large document can take seconds to read and parse in the
+            // background; the bar fills across the full window width just
+            // under the toolbar so the wait has a visible endpoint.
+            let progress = self.open_progress;
+            root_element =
+                root_element.child(div().absolute().top(px(48.0)).left_0().right_0().child(
+                    progress_bar_full(
+                        ("open-progress", progress as u64),
                         palette,
+                        self.open_progress_from,
+                        progress,
                         self.settings.animations,
-                    )),
-            );
+                    ),
+                ));
         }
         if self.toolbar_pinned_frame && self.toolbar_reveal_progress >= 1.0 {
             root_element = root_element.child(self.top_bar(cx, palette));
@@ -696,7 +787,15 @@ impl Render for Root {
             };
             let item_height = view.item_height;
             let canvas_view = view.clone();
-
+            let cursor = if self.cursor_tool == CursorTool::Hand {
+                if self.hand_drag.is_some() {
+                    CursorStyle::ClosedHand
+                } else {
+                    CursorStyle::OpenHand
+                }
+            } else {
+                CursorStyle::IBeam
+            };
 
             let scroll_area = match self.mode {
                 ViewMode::Continuous => {
@@ -713,14 +812,13 @@ impl Render for Root {
                         .id("page-scroll-continuous")
                         .relative()
                         .size_full()
-                        .overflow_scroll()
+                        .cursor(cursor)
                         .on_scroll_wheel(cx.listener(Self::scroll_wheel))
                         .on_mouse_down(MouseButton::Left, cx.listener(Self::mouse_down))
                         .on_mouse_move(cx.listener(Self::mouse_move))
                         .on_mouse_up(MouseButton::Left, cx.listener(Self::mouse_up))
                         .on_mouse_up_out(MouseButton::Left, cx.listener(Self::mouse_up))
                         .child(list)
-
                 }
                 ViewMode::Single => {
                     let page = render_page_item(self.current_page, &canvas_view, window, cx);
@@ -729,6 +827,7 @@ impl Render for Root {
                         .relative()
                         .size_full()
                         .overflow_scroll()
+                        .cursor(cursor)
                         .track_scroll(&self.single_scroll)
                         .on_scroll_wheel(cx.listener(Self::scroll_wheel))
                         .on_mouse_down(MouseButton::Left, cx.listener(Self::mouse_down))
@@ -743,7 +842,6 @@ impl Render for Root {
                                 .justify_center()
                                 .child(page),
                         )
-
                 }
             };
             let annotation_bar: Option<gpui::AnyElement> =
@@ -815,6 +913,15 @@ impl Render for Root {
                 thumb_track_bounds: self.thumb_track_bounds.clone(),
                 thumb_scrollbar_active: self.thumb_scrollbar_drag
                     || self.thumb_scrollbar_hover.is_some(),
+                collapsed: self.outline_collapsed.clone(),
+                current_key: current_outline_key(
+                    &self
+                        .document
+                        .as_ref()
+                        .map(|document| document.outline_snapshot())
+                        .unwrap_or_default(),
+                    self.current_page,
+                ),
             };
             let sidebar_visible = self.show_sidebar;
             let sidebar_el: Option<gpui::AnyElement> = if sidebar_visible

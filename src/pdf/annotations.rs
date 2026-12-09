@@ -1,7 +1,7 @@
 use lopdf::{Dictionary, Document, Object, ObjectId};
 
 const OWNED_PREFIX: &str = "swiftleaf-";
-const OWNED_MARKER: &[u8] = b"swiftleaf-";
+pub(crate) const OWNED_MARKER: &[u8] = b"swiftleaf-";
 const MAX_UNDO: usize = 50;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -309,9 +309,7 @@ impl AnnotationStore {
 }
 
 pub fn has_owned_annotations(bytes: &[u8]) -> bool {
-    bytes
-        .windows(OWNED_MARKER.len())
-        .any(|window| window == OWNED_MARKER)
+    super::scan::contains(bytes, OWNED_MARKER)
 }
 
 /// Remove Swiftleaf-owned annotations from the rendered document, returning

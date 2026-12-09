@@ -4,6 +4,13 @@ use super::TextSpan;
 
 const LINE_TOLERANCE: f32 = 2.0;
 
+fn is_cjk(ch: char) -> bool {
+    matches!(
+        ch as u32,
+        0x3040..=0x30ff | 0x3400..=0x4dbf | 0x4e00..=0x9fff | 0xac00..=0xd7af | 0xf900..=0xfaff
+    )
+}
+
 pub(crate) fn extract_page(doc: &Document, page: usize) -> Vec<TextSpan> {
     let mut dev = SpanDev::new(page);
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -55,6 +62,28 @@ impl SpanDev {
 
     fn finish(mut self) -> Vec<TextSpan> {
         self.flush();
+        // pdf_extract ends a "line" per text-showing operation, so words from
+        // one visual line usually arrive as separate spans. Restore the word
+        // spaces that live only in the glyph positions.
+        let mut previous: Option<(f32, f32, f32, char)> = None;
+        for span in &mut self.spans {
+            if let Some((y, end, height, last)) = previous {
+                let first = span.text.chars().next().unwrap_or_default();
+                let gap = span.x - end;
+                if (span.y - y).abs() <= LINE_TOLERANCE
+                    && (span.height - height).abs() <= 1.0
+                    && gap > height * 0.2
+                    && !last.is_whitespace()
+                    && !first.is_whitespace()
+                    && !is_cjk(last)
+                    && !is_cjk(first)
+                {
+                    span.text.insert(0, ' ');
+                }
+            }
+            let last = span.text.chars().next_back().unwrap_or_default();
+            previous = Some((span.y, span.x + span.width, span.height, last));
+        }
         self.spans
     }
 }
@@ -120,6 +149,18 @@ impl OutputDev for SpanDev {
 
         if merge {
             let span = self.current.as_mut().expect("merge implies a current span");
+            let gap = x - (span.x + span.width);
+            let next = char.chars().next().unwrap_or_default();
+            let previous_word = span.text.chars().next_back().unwrap_or_default();
+            if gap > height * 0.2
+                && !next.is_whitespace()
+                && !is_cjk(next)
+                && !is_cjk(previous_word)
+                && !previous_word.is_whitespace()
+            {
+                span.text.push(' ');
+                span.width += gap;
+            }
             span.text.push_str(char);
             span.width = span.width.max(x + advance - span.x);
             let bottom = (y + height).max(span.y + span.height);

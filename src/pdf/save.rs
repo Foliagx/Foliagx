@@ -13,9 +13,7 @@ pub fn is_signed(bytes: &[u8]) -> bool {
 }
 
 fn contains(haystack: &[u8], needle: &[u8]) -> bool {
-    haystack
-        .windows(needle.len())
-        .any(|window| window == needle)
+    super::scan::contains(haystack, needle)
 }
 
 pub fn write_annotations(bytes: &[u8], store: &AnnotationStore) -> Result<Vec<u8>, String> {

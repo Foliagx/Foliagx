@@ -4,15 +4,17 @@ mod fonts;
 pub mod metadata;
 mod outline;
 pub mod save;
+mod scan;
 mod search;
 mod text;
 
 #[cfg(test)]
 mod tests;
 
+use std::io::Read;
 use std::panic::AssertUnwindSafe;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, SyncSender};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::thread;
@@ -47,6 +49,10 @@ impl PageGeometry {
 pub struct OutlineItem {
     pub title: String,
     pub page: usize,
+    /// External URL target (`/A << /S /URI >>`), if any.
+    pub url: Option<String>,
+    pub bold: bool,
+    pub italic: bool,
     pub children: Vec<OutlineItem>,
 }
 
@@ -167,14 +173,61 @@ fn load_extract_doc(bytes: &[u8]) -> Option<pdf_extract::Document> {
         .and_then(Result::ok)
 }
 
+/// Read the whole file while reporting 0-20% progress. `fs::read` is a single
+/// blocking call, so a chunked loop is the only way to keep the open bar alive
+/// during the read of a large document.
+fn read_with_progress(path: &Path, progress: &AtomicU8) -> std::io::Result<Vec<u8>> {
+    let mut file = std::fs::File::open(path)?;
+    let total = file.metadata()?.len();
+    let mut bytes = Vec::with_capacity(total as usize);
+    let mut chunk = vec![0u8; 8 * 1024 * 1024];
+    loop {
+        let read = file.read(&mut chunk)?;
+        if read == 0 {
+            break;
+        }
+        bytes.extend_from_slice(&chunk[..read]);
+        let percent = (bytes.len() as u64 * 20)
+            .checked_div(total)
+            .map_or(0, |percent| percent.min(20) as u8);
+        progress.store(percent, Ordering::Relaxed);
+    }
+    Ok(bytes)
+}
+
 impl PdfDocument {
     pub fn open(path: impl AsRef<Path>, password: Option<&str>) -> Result<Self, OpenError> {
-        let bytes = std::fs::read(path)?;
+        Self::open_with_progress(path, password, &AtomicU8::new(0))
+    }
+
+    /// Like [`Self::open`], reporting coarse progress (0-100) while the file
+    /// is read, scanned and parsed so the UI can show a determinate bar.
+    pub fn open_with_progress(
+        path: impl AsRef<Path>,
+        password: Option<&str>,
+        progress: &AtomicU8,
+    ) -> Result<Self, OpenError> {
+        progress.store(0, Ordering::Relaxed);
+        let bytes = read_with_progress(path.as_ref(), progress)?;
+        progress.store(20, Ordering::Relaxed);
         // A byte scan for an /Encrypt marker decides whether lopdf is needed at
         // all; unencrypted files skip the extra full parse of large documents.
         // A false negative (marker hidden in compressed streams) is recovered by
         // mapping hayro's decryption error back to the password prompt below.
-        let (data, encrypted) = if bytes.windows(8).any(|window| window == b"/Encrypt") {
+        // The annotation scan runs concurrently: both are full-buffer searches
+        // and were the bulk of opening time for hundred-megabyte files.
+        let (encrypted_marker, unencrypted_owned) = {
+            let [encrypted, owned] = scan::find_needles(
+                &bytes,
+                [&b"/Encrypt"[..], annotations::OWNED_MARKER],
+                progress,
+                20,
+                30,
+            );
+            (encrypted, owned)
+        };
+        progress.store(50, Ordering::Relaxed);
+        let (data, encrypted, has_owned) = if encrypted_marker {
             let password = password.ok_or(OpenError::PasswordRequired)?;
             // lopdf only parses and decrypts the document body when the password is
             // supplied at load time. A post-load `decrypt()` on a password-less load
@@ -194,18 +247,21 @@ impl PdfDocument {
             document.save_to(&mut decrypted).map_err(|e| {
                 OpenError::Decryption(format!("could not write decrypted PDF: {e}"))
             })?;
-            (decrypted, true)
+            let owned = annotations::has_owned_annotations(&decrypted);
+            progress.store(70, Ordering::Relaxed);
+            (decrypted, true, owned)
         } else {
-            (bytes, false)
+            (bytes, false, unencrypted_owned)
         };
 
-        let (data, owned_annotations) = if annotations::has_owned_annotations(&data) {
+        let (data, owned_annotations) = if has_owned {
             annotations::load_owned(&data).map_err(|err| {
                 OpenError::InvalidPdf(format!("could not read annotations: {err}"))
             })?
         } else {
             (data, Vec::new())
         };
+        progress.store(80, Ordering::Relaxed);
         let data = Arc::new(PdfBytes(data));
         let (renderer, initialized, focus) = spawn_renderer(data.clone());
         let pages = initialized
@@ -223,6 +279,7 @@ impl PdfDocument {
                 }
                 err => OpenError::InvalidPdf(format!("could not parse PDF: {err:?}")),
             })?;
+        progress.store(95, Ordering::Relaxed);
 
         let text_cache: Vec<OnceLock<Vec<TextSpan>>> =
             (0..pages.len()).map(|_| OnceLock::new()).collect();
@@ -265,6 +322,7 @@ impl PdfDocument {
         // Kick off the text-layer parse right away in the background so
         // selection and search never wait on a UI-thread extraction later.
         document.ensure_text();
+        progress.store(100, Ordering::Relaxed);
         Ok(document)
     }
 
@@ -288,11 +346,19 @@ impl PdfDocument {
         thread::Builder::new()
             .name("swiftleaf-text-layer".into())
             .spawn(move || {
+                // Always initialize the text layer here, even when the
+                // outline parses successfully; `text_layer_ready` depends on
+                // it and text selection would otherwise never unlock.
                 let doc = extract.get_or_init(|| load_extract_doc(&source.0));
-                let parsed = doc
-                    .as_ref()
-                    .map(|doc| outline::parse(doc, pages))
-                    .unwrap_or_default();
+                let mut parsed = outline::parse_bytes(&source.0, pages);
+                if parsed.is_empty() {
+                    // Fall back to pdf_extract's TOC for files lopdf cannot
+                    // walk (or that expose no outline tree).
+                    parsed = doc
+                        .as_ref()
+                        .map(|doc| outline::parse_extract(doc, pages))
+                        .unwrap_or_default();
+                }
                 if let Ok(mut guard) = outlines.lock() {
                     *guard = parsed;
                 }

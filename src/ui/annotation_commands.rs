@@ -13,8 +13,7 @@ use crate::actions::{
 
 use super::{
     annotation::{self, AnnotationTool, Drag, DragMode},
-    root::{Root, ViewMode},
-};
+    root::{Root, ViewMode},};
 
 type PointerPage = (usize, (f32, f32), (f32, f32));
 
@@ -26,6 +25,10 @@ impl Root {
         self.annotation.text_anchor = None;
         if tool.is_none() {
             self.annotation.selected = None;
+        } else {
+            // Annotating and selecting text are exclusive: starting a drawing
+            // tool drops any active text selection so the next drag draws.
+            self.clear_text_selection();
         }
         cx.notify();
     }
@@ -33,16 +36,20 @@ impl Root {
     /// Maps a window position onto the page underneath it, returning
     /// `(page, (x, y) in CropBox space, (x, y) in item-local px)`.
     ///
-    /// `bounds_for_item` reports layout coordinates *without* the scroll
-    /// offset applied (gpui records them before `with_element_offset`), so
-    /// the pointer must first be converted into content coordinates
-    /// (window − viewport origin + scroll offset). Skipping that conversion
-    /// is what made annotations land in the wrong place after scrolling.
+    /// The page rectangle comes from [`Root::page_rect_in_window`], which
+    /// derives it from the `uniform_list` geometry. `ScrollHandle::
+    /// bounds_for_item` is unusable here because `uniform_list` never fills
+    /// the handle's `child_bounds`, which is why annotations used to do
+    /// nothing in continuous mode.
     ///
     /// When `clamp_to` is `Some(page)`, the pointer is forced onto that page
     /// with the position clamped to its bounds, so dragging past a page edge
     /// keeps drawing on the page the drag started on.
-    fn pointer_page(&self, position: Point<Pixels>, clamp_to: Option<usize>) -> Option<PointerPage> {
+    pub(crate) fn pointer_page(
+        &self,
+        position: Point<Pixels>,
+        clamp_to: Option<usize>,
+    ) -> Option<PointerPage> {
         let document = self.document.as_ref()?;
         let handle = self.active_scroll_handle();
         let bounds = handle.bounds();
@@ -50,8 +57,9 @@ impl Root {
             return None;
         }
         let offset = handle.offset();
-        let content_x = (position.x - bounds.origin.x + offset.x).as_f32();
-        let content_y = (position.y - bounds.origin.y + offset.y).as_f32();
+        // Scroll offsets are negative when scrolled down (see progress.rs),
+        // so the viewport's content origin is `-offset`, not `+offset`.
+        let content_y = (position.y - bounds.origin.y - offset.y).as_f32();
         let index = match self.mode {
             ViewMode::Continuous => {
                 (content_y.max(0.0) / self.item_height().max(1.0)).floor() as usize
@@ -62,28 +70,17 @@ impl Root {
         if index >= document.page_count() {
             return None;
         }
-        let item = handle.bounds_for_item(index)?;
+        // `bounds_for_item` is always `None` for a `uniform_list`, so derive
+        // the page rectangle from the list geometry instead.
+        let (left, top, page_w, page_h) = self.page_rect_in_window(index)?;
+        let mut local_x = position.x.as_f32() - left;
+        let mut local_y = position.y.as_f32() - top;
+        if clamp_to.is_some() {
+            local_x = local_x.clamp(0.0, page_w);
+            local_y = local_y.clamp(0.0, page_h);
+        }
         let page = document.page(index);
         let scale = self.render_scale();
-        let (page_w, page_h) = if self.rotation.is_multiple_of(2) {
-            (page.width * scale, page.height * scale)
-        } else {
-            (page.height * scale, page.width * scale)
-        };
-        let left = item.origin.x.as_f32() + (item.size.width.as_f32() - page_w) / 2.0;
-        let top = item.origin.y.as_f32() + (item.size.height.as_f32() - page_h) / 2.0;
-        let right = left + page_w;
-        let bottom = top + page_h;
-        let local_x = if clamp_to.is_some() {
-            content_x.clamp(left, right) - left
-        } else {
-            content_x - left
-        };
-        let local_y = if clamp_to.is_some() {
-            content_y.clamp(top, bottom) - top
-        } else {
-            content_y - top
-        };
         let (x, y) =
             annotation::page_point(local_x, local_y, page.space(), self.rotation, page, scale);
         Some((index, (x, y), (local_x, local_y)))
@@ -281,9 +278,44 @@ impl Root {
         }
         if draft.kind.is_markup() {
             let space = document.page(draft.page).space();
-            let selection = annotation::normalized(draft.rect);
-            let quads: Vec<PdfRect> = document
-                .text_spans(draft.page)
+            let mut selection = annotation::normalized(draft.rect);
+            // `try_text_spans` never blocks the UI thread; if the text layer
+            // is still parsing, fall back to the plain rectangle.
+            let spans = document.try_text_spans(draft.page).unwrap_or(&[]);
+            // A mostly horizontal drag (the usual way to highlight a line)
+            // yields a zero-height rect. Grow it to the height of the text
+            // line under the pointer so the highlight is actually visible.
+            if selection.h < 2.0 {
+                let mut best: Option<(f32, PdfRect)> = None;
+                for span in spans {
+                    let line =
+                        space.from_media(PdfRect::new(span.x, span.y, span.width, span.height));
+                    if line.w <= 0.0 || line.h <= 0.0 {
+                        continue;
+                    }
+                    let dy = if selection.y < line.y {
+                        line.y - selection.y
+                    } else if selection.y > line.bottom() {
+                        selection.y - line.bottom()
+                    } else {
+                        0.0
+                    };
+                    if best.is_none_or(|(distance, _)| dy < distance) {
+                        best = Some((dy, line));
+                    }
+                }
+                if let Some((distance, line)) = best
+                    && distance <= line.h
+                {
+                    selection.y = line.y;
+                    selection.h = line.h;
+                } else {
+                    selection.y -= 6.0;
+                    selection.h = 12.0;
+                }
+                draft.rect = selection;
+            }
+            let quads: Vec<PdfRect> = spans
                 .iter()
                 .filter_map(|span| {
                     let span =
@@ -653,7 +685,9 @@ impl Root {
                 let tool = if self.annotation.is_active() {
                     None
                 } else {
-                    Some(AnnotationTool::Select)
+                    // Start on Highlight so the first drag does something
+                    // visible; Select is still one click away in the toolbar.
+                    Some(AnnotationTool::Highlight)
                 };
                 self.set_annotation_tool(tool, cx);
             }
@@ -663,3 +697,5 @@ impl Root {
         }
     }
 }
+
+

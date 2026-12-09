@@ -117,6 +117,41 @@ impl From<Vibrancy> for WindowBackgroundAppearance {
     }
 }
 
+/// Parses a user-entered accent color: `#rgb`, `rgb`, `#rrggbb`, or
+/// `rrggbb`. Whitespace and a leading `#` are ignored.
+pub fn parse_hex(value: &str) -> Option<Rgba> {
+    let hex = value.trim().trim_start_matches('#');
+    let digit = |ch: char| ch.to_digit(16).map(|value| value as u8);
+    let (r, g, b) = match hex.len() {
+        3 => {
+            let mut chars = hex.chars();
+            let r = digit(chars.next()?)?;
+            let g = digit(chars.next()?)?;
+            let b = digit(chars.next()?)?;
+            (r * 17, g * 17, b * 17)
+        }
+        6 => {
+            let r = u8::from_str_radix(&hex[0..2], 16).ok()?;
+            let g = u8::from_str_radix(&hex[2..4], 16).ok()?;
+            let b = u8::from_str_radix(&hex[4..6], 16).ok()?;
+            (r, g, b)
+        }
+        _ => return None,
+    };
+    Some(gpui::rgb(((r as u32) << 16) | ((g as u32) << 8) | b as u32))
+}
+
+/// Formats an opaque palette color as `#rrggbb` for the settings entry.
+pub fn hex(color: Rgba) -> String {
+    let channel = |value: f32| (value.clamp(0.0, 1.0) * 255.0).round() as u8;
+    format!(
+        "#{:02x}{:02x}{:02x}",
+        channel(color.r),
+        channel(color.g),
+        channel(color.b)
+    )
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct Palette {
     pub background: Rgba,
@@ -125,8 +160,6 @@ pub struct Palette {
     pub text: Rgba,
     pub muted: Rgba,
     pub accent: Rgba,
-    pub selected: Rgba,
-    pub on_selected: Rgba,
     pub border: Rgba,
     pub selection: Rgba,
     pub highlight: Rgba,
@@ -138,49 +171,44 @@ impl Palette {
     pub fn for_theme(theme: Theme) -> Self {
         match theme {
             Theme::Dark => Self {
-                // Graphite glass: warm off-white type, champagne only for
-                // focus, selection, and active marks.
-                background: gpui::rgb(0x121316),
-                panel: gpui::rgb(0x1a1b1f),
-                surface: gpui::rgb(0x232429),
-                text: gpui::rgb(0xf5f4f1),
-                muted: gpui::rgb(0xa3a29d),
-                accent: gpui::rgb(0xd6b981),
-                selected: gpui::rgb(0x000000),
-                on_selected: gpui::rgb(0xffffff),
-                border: gpui::rgba(0xffffff14),
-                selection: gpui::rgba(0xd6b98133),
-                highlight: gpui::rgba(0xe8dcc04d),
-                hover_overlay: gpui::rgba(0xffffff10),
-                active_overlay: gpui::rgba(0xffffff1f),
+                // Vercel/Geist dark palette: pure-black canvas, near-black
+                // cards, white accent — the accent stays monochrome (white on
+                // dark, black on light) for focus, selection, and active marks.
+                background: gpui::rgb(0x000000),
+                panel: gpui::rgb(0x000000),
+                surface: gpui::rgb(0x0a0a0a),
+                text: gpui::rgb(0xededed),
+                muted: gpui::rgb(0xa1a1a1),
+                accent: gpui::rgb(0xffffff),
+                border: gpui::rgba(0x262626ff),
+                selection: gpui::rgba(0xffffff24),
+                highlight: gpui::rgba(0xffffff3d),
+                hover_overlay: gpui::rgba(0xffffff0f),
+                active_overlay: gpui::rgba(0xffffff1a),
             },
             Theme::Light => Self {
-                background: gpui::rgb(0xf6f4f0),
-                panel: gpui::rgb(0xfcfbf9),
-                surface: gpui::rgb(0xefece5),
-                text: gpui::rgb(0x1b1a17),
-                muted: gpui::rgb(0x6f6c64),
-                accent: gpui::rgb(0xa8813f),
-                selected: gpui::rgb(0x000000),
-                on_selected: gpui::rgb(0xffffff),
-                border: gpui::rgba(0x00000014),
-                selection: gpui::rgba(0xa8813f2e),
-                highlight: gpui::rgba(0x6e6a5f59),
+                background: gpui::rgb(0xffffff),
+                panel: gpui::rgb(0xffffff),
+                surface: gpui::rgb(0xfafafa),
+                text: gpui::rgb(0x171717),
+                muted: gpui::rgb(0x666666),
+                accent: gpui::rgb(0x000000),
+                border: gpui::rgba(0xeaeaeaff),
+                selection: gpui::rgba(0x0000001a),
+                highlight: gpui::rgba(0x0000002e),
                 hover_overlay: gpui::rgba(0x0000000d),
                 active_overlay: gpui::rgba(0x0000001a),
             },
             Theme::Contrast => Self {
-                background: gpui::rgb(0x060605),
-                panel: gpui::rgb(0x0e0e0c),
-                surface: gpui::rgb(0x1a1916),
+                background: gpui::rgb(0x000000),
+                panel: gpui::rgb(0x000000),
+                surface: gpui::rgb(0x141414),
                 text: gpui::rgb(0xffffff),
-                muted: gpui::rgb(0xded9cc),
-                accent: gpui::rgb(0xe5c68a),
-                selected: gpui::rgb(0x000000),
-                on_selected: gpui::rgb(0xffffff),
-                border: gpui::rgba(0xffffff3b),
-                selection: gpui::rgba(0xe5c68a66),
-                highlight: gpui::rgba(0xf2e7d180),
+                muted: gpui::rgb(0xc4c4c4),
+                accent: gpui::rgb(0xffffff),
+                border: gpui::rgba(0x3b3b3bff),
+                selection: gpui::rgba(0xffffff66),
+                highlight: gpui::rgba(0xffffff80),
                 hover_overlay: gpui::rgba(0xffffff1f),
                 active_overlay: gpui::rgba(0xffffff38),
             },
@@ -203,6 +231,22 @@ impl Palette {
         panel
     }
 
+    /// Subtle accent wash for hovered controls so every highlight reads as
+    /// the same configured color.
+    pub fn hover_accent(self) -> Rgba {
+        Rgba {
+            a: 0.12,
+            ..self.accent
+        }
+    }
+
+    pub fn active_accent(self) -> Rgba {
+        Rgba {
+            a: 0.2,
+            ..self.accent
+        }
+    }
+
     pub fn with_vibrancy(mut self, vibrancy: Vibrancy, opacity: f32) -> Self {
         if vibrancy.is_translucent() {
             let alpha = opacity.clamp(crate::settings::MIN_VIBRANCY_OPACITY, 1.0) * 0.62;
@@ -211,5 +255,72 @@ impl Palette {
             self.surface.a = (alpha + 0.12).min(1.0);
         }
         self
+    }
+
+    /// Overrides the highlight color from a user setting. Selection and
+    /// search highlights are derived from it so progress bars, sliders,
+    /// buttons, and marks all share one hue.
+    pub fn with_accent(mut self, accent: Option<Rgba>) -> Self {
+        let Some(accent) = accent else {
+            return self;
+        };
+        self.accent = accent;
+        self.selection = Rgba { a: 0.24, ..accent };
+        self.highlight = Rgba { a: 0.32, ..accent };
+        self
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_short_and_long_hex() {
+        assert_eq!(parse_hex("#d6b981"), Some(gpui::rgb(0xd6b981)));
+        assert_eq!(parse_hex("d6b981"), Some(gpui::rgb(0xd6b981)));
+        assert_eq!(parse_hex("#fff"), Some(gpui::rgb(0xffffff)));
+        assert_eq!(parse_hex("#12"), None);
+        assert_eq!(parse_hex("nope"), None);
+    }
+
+    #[test]
+    fn hex_round_trips_accent() {
+        let color = gpui::rgb(0xa8813f);
+        assert_eq!(parse_hex(&hex(color)), Some(color));
+    }
+
+    #[test]
+    fn accent_override_derives_selection() {
+        let base = Palette::for_theme(Theme::Dark);
+        let custom = gpui::rgb(0x3366ff);
+        let palette = base.with_accent(Some(custom));
+        assert_eq!(palette.accent, custom);
+        assert!(palette.selection.a > 0.0 && palette.selection.a < 1.0);
+        assert_eq!(palette.selection.r, custom.r);
+    }
+
+    #[test]
+    fn dark_palette_matches_vercel_geist() {
+        let palette = Palette::for_theme(Theme::Dark);
+        assert_eq!(palette.background, gpui::rgb(0x000000));
+        assert_eq!(palette.panel, gpui::rgb(0x000000));
+        assert_eq!(palette.surface, gpui::rgb(0x0a0a0a));
+        assert_eq!(palette.text, gpui::rgb(0xededed));
+        assert_eq!(palette.muted, gpui::rgb(0xa1a1a1));
+        assert_eq!(palette.accent, gpui::rgb(0xffffff));
+        assert_eq!(palette.border, gpui::rgba(0x262626ff));
+    }
+
+    #[test]
+    fn light_palette_matches_vercel_geist() {
+        let palette = Palette::for_theme(Theme::Light);
+        assert_eq!(palette.background, gpui::rgb(0xffffff));
+        assert_eq!(palette.panel, gpui::rgb(0xffffff));
+        assert_eq!(palette.surface, gpui::rgb(0xfafafa));
+        assert_eq!(palette.text, gpui::rgb(0x171717));
+        assert_eq!(palette.muted, gpui::rgb(0x666666));
+        assert_eq!(palette.accent, gpui::rgb(0x000000));
+        assert_eq!(palette.border, gpui::rgba(0xeaeaeaff));
     }
 }

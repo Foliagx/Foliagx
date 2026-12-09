@@ -10,6 +10,11 @@ use crate::theme::Palette;
 
 pub const HIGHLIGHT: [f32; 3] = [1.0, 0.82, 0.25];
 
+/// The annotation UI (menu entry, toolbar, overlays) is hidden for now while
+/// the drawing tools are being reworked. The underlying store and save path
+/// stay in place so existing annotations are still preserved on save.
+pub const ANNOTATIONS_ENABLED: bool = false;
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum AnnotationTool {
     Select,
@@ -523,6 +528,8 @@ pub fn overlay(data: OverlayData<'_>) -> AnyElement {
         },
     )
     .absolute()
+    .top_0()
+    .left_0()
     .size_full()
     .into_any_element()
 }

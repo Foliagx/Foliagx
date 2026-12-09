@@ -14,6 +14,7 @@ gpui_platform = { git = "https://github.com/zed-industries/zed", rev = "5ec84a92
 hayro = { version = "0.9.0", features = ["embed-fonts"] }
 image = "0.25"
 lopdf = "0.47"
+memchr = "2"
 pdf-extract = "0.12"
 rayon = "1"
 raw-window-handle = "0.6"
@@ -44,6 +45,11 @@ harness = false
 strip = "symbols"
 lto = "thin"
 codegen-units = 1
+
+# Keep debug builds of the rasterizer/font stack usable on large PDFs; the
+# application crate itself stays unoptimized for fast incremental builds.
+[profile.dev.package."*"]
+opt-level = 2
 
 [package.metadata.deb]
 maintainer = "PotatoZhou <92616697+PotatoZhou@users.noreply.github.com>"

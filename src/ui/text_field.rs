@@ -28,12 +28,15 @@ gpui::actions!(
 
 const CARET_BLINK: Duration = Duration::from_millis(530);
 
-type OnChange = Box<dyn Fn(&str, &mut App) + 'static>;
+type OnChange = std::rc::Rc<dyn Fn(&str, &mut App) + 'static>;
 
 pub struct TextField {
     text: String,
     focus: FocusHandle,
     selection: Range<usize>,
+    /// Composition range reported to the platform IME while CJK input is in
+    /// progress. Kept in UTF-16 units like `selection`.
+    marked_range: Option<Range<usize>>,
     palette: Palette,
     placeholder: SharedString,
     bordered: bool,
@@ -54,13 +57,14 @@ impl TextField {
             text: String::new(),
             focus: cx.focus_handle(),
             selection: 0..0,
+            marked_range: None,
             palette,
             placeholder: SharedString::default(),
             bordered: true,
             multiline: false,
             focused: false,
             caret_visible: true,
-            on_change: Box::new(on_change),
+            on_change: std::rc::Rc::new(on_change),
         };
         field.spawn_caret_blink(cx);
         field
@@ -115,6 +119,7 @@ impl TextField {
     pub fn set_text(&mut self, text: impl Into<String>, cx: &mut Context<Self>) {
         self.text = text.into();
         self.selection = utf16_len(&self.text)..utf16_len(&self.text);
+        self.marked_range = None;
         cx.notify();
     }
 
@@ -129,8 +134,17 @@ impl TextField {
         self.text.replace_range(start..end, new_text);
         let caret = range.start + utf16_len(new_text);
         self.selection = caret..caret;
+        self.marked_range = None;
+        // The callback may itself update this field (e.g. the accent color
+        // entry refreshes the palette of every field, this one included).
+        // Calling it synchronously would re-borrow the entity mid-update and
+        // panic, so run it on the next event-loop turn instead.
         let text = self.text.clone();
-        (self.on_change)(&text, cx);
+        let on_change = self.on_change.clone();
+        cx.spawn(async move |_, app| {
+            app.update(move |app| on_change(&text, app));
+        })
+        .detach();
         cx.notify();
     }
 
@@ -288,10 +302,14 @@ impl EntityInputHandler for TextField {
         _window: &mut Window,
         _cx: &mut Context<Self>,
     ) -> Option<Range<usize>> {
-        None
+        self.marked_range.clone()
     }
 
-    fn unmark_text(&mut self, _window: &mut Window, _cx: &mut Context<Self>) {}
+    fn unmark_text(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        if self.marked_range.take().is_some() {
+            cx.notify();
+        }
+    }
 
     fn replace_text_in_range(
         &mut self,
@@ -300,6 +318,7 @@ impl EntityInputHandler for TextField {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let range = range.or_else(|| self.marked_range.clone());
         self.replace(range, text, cx);
     }
 
@@ -311,11 +330,17 @@ impl EntityInputHandler for TextField {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.replace(range, new_text, cx);
-        if let Some(range) = new_selected_range {
-            self.selection = range;
-            cx.notify();
+        let range = range
+            .or_else(|| self.marked_range.clone())
+            .unwrap_or(self.selection.clone());
+        let start = range.start;
+        let end = start + utf16_len(new_text);
+        self.replace(Some(range), new_text, cx);
+        self.marked_range = Some(start..end);
+        if let Some(selected) = new_selected_range {
+            self.selection = start + selected.start..start + selected.end;
         }
+        cx.notify();
     }
 
     fn bounds_for_range(
@@ -363,10 +388,23 @@ impl Render for TextField {
             self.caret_visible = true;
         }
         let caret_shown = focused && self.caret_visible;
-        let start_byte = byte_index(&self.text, self.selection.start);
-        let end_byte = byte_index(&self.text, self.selection.end);
+        // While an IME composition is active the marked span renders with an
+        // underline (macOS/Windows convention) and takes precedence over the
+        // selection highlight, which is usually collapsed inside it anyway.
+        let marked = self.marked_range.clone();
+        let (start_byte, end_byte) = if let Some(marked) = &marked {
+            (
+                byte_index(&self.text, marked.start),
+                byte_index(&self.text, marked.end),
+            )
+        } else {
+            (
+                byte_index(&self.text, self.selection.start),
+                byte_index(&self.text, self.selection.end),
+            )
+        };
         let before: SharedString = self.text[..start_byte].to_owned().into();
-        let selected: SharedString = self.text[start_byte..end_byte].to_owned().into();
+        let middle: SharedString = self.text[start_byte..end_byte].to_owned().into();
         let after: SharedString = self.text[end_byte..].to_owned().into();
 
         let mut field = div()
@@ -468,8 +506,14 @@ impl Render for TextField {
                 row = row.child(display);
             } else {
                 row = row.child(before);
-                if !self.selection.is_empty() {
-                    row = row.child(div().flex_none().bg(self.palette.selection).child(selected));
+                if marked.is_some() {
+                    // IME composition text: underline instead of selection fill.
+                    row = row.child(div().flex_none().underline().child(middle));
+                    if caret_shown {
+                        row = row.child(caret());
+                    }
+                } else if !self.selection.is_empty() {
+                    row = row.child(div().flex_none().bg(self.palette.selection).child(middle));
                 } else if caret_shown {
                     row = row.child(caret());
                 }

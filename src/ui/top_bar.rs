@@ -3,6 +3,7 @@ use super::{
     controls::{APPEARANCE_BAR_WIDTH, BoundsCell, SliderKind, slider, tooltip_view},
     menu::{MenuEntry, panel},
     root::{Exit, FitMode, Root, ViewMode, tabular},
+    text_selection::CursorTool,
 };
 use crate::{actions::*, theme::Palette};
 use gpui::{
@@ -74,22 +75,24 @@ impl Root {
             ),
             MenuEntry::item("print", "Print", Some("Ctrl P"), has_doc, false),
             MenuEntry::Separator,
-            MenuEntry::Section("Annotate"),
-            MenuEntry::item(
-                "annotate",
-                if self.annotation.is_active() {
-                    "End Annotating"
-                } else {
-                    "Annotate"
-                },
-                None,
-                has_doc,
-                self.annotation.is_active(),
-            ),
             MenuEntry::item("save", "Save", Some("Ctrl S"), has_doc, false),
             MenuEntry::item("save-as", "Save As", Some("Ctrl Shift S"), has_doc, false),
             MenuEntry::Separator,
             MenuEntry::Section("Tools"),
+            MenuEntry::item(
+                "text-tool",
+                "Text Selection",
+                Some("V"),
+                has_doc,
+                self.cursor_tool == CursorTool::Text,
+            ),
+            MenuEntry::item(
+                "hand-tool",
+                "Hand Tool",
+                Some("H"),
+                has_doc,
+                self.cursor_tool == CursorTool::Hand,
+            ),
             MenuEntry::item("recent", "Recent Files", None, true, self.show_recent),
             MenuEntry::item("settings", "Settings", None, true, self.show_settings),
         ]
@@ -121,6 +124,8 @@ impl Root {
             "info" => self.toggle_info(&ToggleInfo, window, cx),
             "export" => self.export_page(&ExportPage, window, cx),
             "annotate" | "save" | "save-as" => self.annotation_menu_action(id, window, cx),
+            "text-tool" => self.text_tool(&TextTool, window, cx),
+            "hand-tool" => self.hand_tool(&HandTool, window, cx),
             "print" => self.print(&Print, window, cx),
             "recent" => {
                 self.focus_root(window, cx);
@@ -500,6 +505,26 @@ impl Root {
                     root.focus_root(window, cx);
                     root.toggle_recent(cx);
                 },
+            ))
+            .child(icon_button(
+                weak.clone(),
+                "text-tool",
+                "icons/text-select.svg",
+                self.cursor_tool == CursorTool::Text,
+                !has_doc,
+                palette,
+                "Text Selection · V",
+                |root, window, cx| root.text_tool(&TextTool, window, cx),
+            ))
+            .child(icon_button(
+                weak.clone(),
+                "hand-tool",
+                "icons/hand.svg",
+                self.cursor_tool == CursorTool::Hand,
+                !has_doc,
+                palette,
+                "Hand Tool · H",
+                |root, window, cx| root.hand_tool(&HandTool, window, cx),
             ));
 
         let center: gpui::AnyElement = if has_doc {

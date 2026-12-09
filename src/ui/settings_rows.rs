@@ -1,8 +1,8 @@
 use super::{
     buttons::text_button,
     controls::{
-        BoundsCell, CARD_PADDING, SliderKind, option_row, row_divider, section_shell,
-        select_menu, slider, slider_value_label, switch_row,
+        BoundsCell, CARD_PADDING, SliderKind, option_row, row_divider, section_shell, select_menu,
+        slider, slider_value_label, switch_row,
     },
     extensions::ThemeRegistry,
     root::Root,
@@ -18,13 +18,13 @@ use crate::{
 };
 use gpui::{
     Animation, AnimationExt, AnyElement, Context, CursorStyle, InteractiveElement, IntoElement,
-    MouseButton, ParentElement, StatefulInteractiveElement, Styled, canvas, div, ease_out_quint,
+    MouseButton, ParentElement, StatefulInteractiveElement, Styled, div, ease_out_quint,
     hsla, px,
 };
 use std::{cell::RefCell, rc::Rc, time::Duration};
 impl Root {
     pub(crate) fn settings_overlay(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
-        let palette = Palette::for_theme(self.theme);
+        let palette = self.palette;
         let backdrop_root = cx.weak_entity();
         let query = self.settings_search.read(cx).text().to_lowercase();
         let searching = !query.is_empty();
@@ -51,9 +51,7 @@ impl Root {
             }
             if matches!(
                 category,
-                SettingsCategory::Keybindings
-                    | SettingsCategory::Plugins
-                    | SettingsCategory::About
+                SettingsCategory::Keybindings | SettingsCategory::Plugins | SettingsCategory::About
             ) {
                 let mut wrapper = div().flex().flex_col();
                 for row in rows {
@@ -108,7 +106,7 @@ impl Root {
                     .rounded(px(4.0))
                     .text_sm()
                     .text_color(if selected {
-                        palette.on_selected
+                        palette.accent
                     } else {
                         palette.muted
                     })
@@ -126,7 +124,7 @@ impl Root {
                                 .absolute()
                                 .inset_0()
                                 .rounded(px(4.0))
-                                .bg(palette.selected)
+                                .bg(palette.selection)
                                 .with_animation(
                                     format!("settings-nav-selected-{}", category.id()),
                                     Animation::new(Duration::from_millis(160))
@@ -171,6 +169,7 @@ impl Root {
             .key_context("Settings")
             .track_focus(&self.settings_focus)
             .on_action(cx.listener(Self::close_settings))
+            .flex_none()
             .w(px(700.0))
             .max_h(px(620.0))
             .p(px(16.0))
@@ -217,24 +216,6 @@ impl Root {
                     .gap(px(12.0))
                     .child(nav)
                     .child(content),
-            )
-            .child(
-                // Measures the panel's natural (unclamped) height every
-                // frame even while the wrapper locks or animates it, because
-                // an absolute child of the panel covers the panel's padding
-                // box regardless of the wrapper's clamped height.
-                canvas(
-                    {
-                        let measure_cell = self.settings_panel_bounds.clone();
-                        move |bounds, _, _| {
-                            *measure_cell.borrow_mut() = Some(bounds);
-                            bounds
-                        }
-                    },
-                    |_, _, _, _| {},
-                )
-                .absolute()
-                .size_full(),
             );
         let panel: AnyElement = if animate {
             panel
@@ -248,29 +229,10 @@ impl Root {
             panel.into_any_element()
         };
 
-        // The panel sits inside a height wrapper so switching categories can
-        // animate the panel's height: the wrapper locks at the old value
-        // until the canvas reports the new natural height, then animates
-        // between the two.
-        let measured = div().w(px(700.0)).items_start().child(panel);
-        let measured: AnyElement = if let Some((from, to, epoch)) = self.settings_panel_anim {
-            measured
-                .h(px(from))
-                .overflow_hidden()
-                .with_animation(
-                    ("settings-panel-height", epoch),
-                    Animation::new(Duration::from_millis(220)).with_easing(ease_out_quint()),
-                    move |el, delta| el.h(px(from + (to - from) * delta)),
-                )
-                .into_any_element()
-        } else if let Some(locked) = self.settings_panel_locked {
-            measured
-                .h(px(locked))
-                .overflow_hidden()
-                .into_any_element()
-        } else {
-            measured.into_any_element()
-        };
+        // Only the category content animates (keyed by category and wrapped
+        // in `content.with_animation` above); the panel stays at its natural
+        // height and the window is never resized.
+        let measured: AnyElement = div().w(px(700.0)).items_start().child(panel).into_any_element();
 
         let overlay = div()
             .id("settings-backdrop")
@@ -335,6 +297,53 @@ impl Root {
                     rows.push(
                         option_row("Theme", "Color scheme for the interface.", palette, control)
                             .into_any_element(),
+                    );
+                }
+                if included(&[
+                    "Accent color",
+                    "Highlight color for the progress bar, sliders, and selections.",
+                ]) {
+                    let accent_root = cx.weak_entity();
+                    let control = div()
+                        .flex()
+                        .items_center()
+                        .gap(px(6.0))
+                        .child(
+                            div()
+                                .w(px(112.0))
+                                .h(px(26.0))
+                                .px(px(6.0))
+                                .flex()
+                                .items_center()
+                                .rounded(px(4.0))
+                                .border_1()
+                                .border_color(palette.border)
+                                .child(self.accent_field.clone()),
+                        )
+                        .child(
+                            div()
+                                .w(px(18.0))
+                                .h(px(18.0))
+                                .rounded(px(3.0))
+                                .bg(palette.accent),
+                        )
+                        .child(text_button(
+                            accent_root,
+                            "accent-reset",
+                            "Reset",
+                            false,
+                            palette,
+                            "Use the theme's default accent",
+                            |root, _, cx| root.reset_accent(cx),
+                        ));
+                    rows.push(
+                        option_row(
+                            "Accent color",
+                            "Highlight color for the progress bar, sliders, and selections.",
+                            palette,
+                            control,
+                        )
+                        .into_any_element(),
                     );
                 }
                 if included(&[
@@ -604,7 +613,6 @@ impl Root {
                             .mx(px(-CARD_PADDING))
                             .px(px(CARD_PADDING))
                             .py(px(8.0))
-
                             .flex()
                             .flex_col()
                             .gap(px(4.0))

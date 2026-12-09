@@ -138,16 +138,12 @@ impl Root {
                             .flex()
                             .items_center()
                             .justify_center()
-                            .rounded(px(6.0))
-                            .border_1()
-                            .border_color(palette.border)
-                            .bg(palette.panel)
                             .child(
                                 svg()
                                     .path("icons/leaf.svg")
-                                    .w(px(30.0))
-                                    .h(px(30.0))
-                                    .text_color(palette.text),
+                                    .w(px(56.0))
+                                    .h(px(56.0))
+                                    .text_color(palette.accent),
                             ),
                     )
                     .child(

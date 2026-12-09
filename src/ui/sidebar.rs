@@ -1,10 +1,10 @@
+use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 
 use gpui::{
     Animation, AnimationExt, AnyElement, App, Context, CursorStyle, InteractiveElement,
     IntoElement, MouseButton, ParentElement, StatefulInteractiveElement, Styled,
-    UniformListScrollHandle, WeakEntity, canvas, div, ease_out_quint, img, point, px,
-    uniform_list,
+    UniformListScrollHandle, WeakEntity, canvas, div, ease_out_quint, img, point, px, uniform_list,
 };
 use std::time::Duration;
 use swiftleaf::pdf::{OutlineItem, PdfDocument};
@@ -57,6 +57,10 @@ pub struct SidebarData {
     pub animate: bool,
     pub thumb_track_bounds: TrackBounds,
     pub thumb_scrollbar_active: bool,
+    /// Collapsed outline rows, keyed by stable path (`"0-2-1"`).
+    pub collapsed: HashSet<String>,
+    /// Key of the outline row matching the active page (or nearest before it).
+    pub current_key: Option<String>,
 }
 
 pub fn render_sidebar(data: &SidebarData, tab: SidebarTab) -> impl IntoElement {
@@ -75,7 +79,7 @@ pub fn render_sidebar(data: &SidebarData, tab: SidebarTab) -> impl IntoElement {
             .overflow_scroll()
             .px(px(SIDEBAR_PADDING))
             .py(px(SIDEBAR_PADDING))
-            .children(outline_rows(&outline, 0, data))
+            .children(outline_rows(&outline, 0, "", data))
             .into_any_element(),
         SidebarTab::Thumbnails => {
             let count = data.document.as_ref().map_or(0, |doc| doc.page_count());
@@ -125,17 +129,13 @@ pub fn render_sidebar(data: &SidebarData, tab: SidebarTab) -> impl IntoElement {
                     .filter(|document| document.page_count() > 0)
                     .map(|document| {
                         let page = document.page(0);
-                        let item_h = thumbnail_display_size(
-                            page.width,
-                            page.height,
-                            rotation,
-                            thumb_max_w,
-                        )
-                        .1
-                            + 2.0
-                            + THUMB_FRAME_GAP
-                            + THUMB_LABEL_H
-                            + THUMB_GAP_Y;
+                        let item_h =
+                            thumbnail_display_size(page.width, page.height, rotation, thumb_max_w)
+                                .1
+                                + 2.0
+                                + THUMB_FRAME_GAP
+                                + THUMB_LABEL_H
+                                + THUMB_GAP_Y;
                         thumb_scrollbar_metrics(viewport_h, offset_y, count, item_h)
                     })
                     .unwrap_or((0.0, THUMB_MIN_LEN));
@@ -235,7 +235,7 @@ fn tab_button(
 ) -> impl IntoElement {
     let selected = tab == active;
     let color = if selected {
-        palette.on_selected
+        palette.accent
     } else {
         palette.muted
     };
@@ -252,7 +252,7 @@ fn tab_button(
         .justify_center()
         .rounded(px(6.0))
         .bg(if selected {
-            palette.selected
+            palette.selection
         } else {
             gpui::rgba(0x00000000)
         })
@@ -521,7 +521,7 @@ fn thumbnail_scrollbar(
         .on_hover({
             let root = root.clone();
             move |hovered, _, cx| {
-                let _ = root.update(cx, |root, cx| root.thumb_hover_end(&hovered, cx));
+                let _ = root.update(cx, |root, cx| root.thumb_hover_end(hovered, cx));
             }
         })
         .child(capture)
@@ -640,14 +640,14 @@ impl Root {
     }
 }
 
-
 fn cached_image(
     cache: &mut PageCache,
     key: RenderKey,
     image_key: ImageKey,
     rotation: usize,
     filter: u16,
-) -> Option<Arc<gpui::RenderImage>> {    if let Some(image) = cache.image(image_key) {
+) -> Option<Arc<gpui::RenderImage>> {
+    if let Some(image) = cache.image(image_key) {
         return Some(image);
     }
     let raw = cache.raw(key)?;
@@ -673,42 +673,175 @@ fn thumbnail_display_size(
     (w * fit, h * fit)
 }
 
-fn outline_rows(items: &[OutlineItem], depth: usize, data: &SidebarData) -> Vec<AnyElement> {
+/// Stable key for an outline row: the chain of child indices from the root.
+pub fn outline_key(parent: &str, index: usize) -> String {
+    if parent.is_empty() {
+        index.to_string()
+    } else {
+        format!("{parent}-{index}")
+    }
+}
+
+/// Key of the row to mark as current: an exact page match if present,
+/// otherwise the last row whose page is at or before `page`.
+pub fn current_outline_key(items: &[OutlineItem], page: usize) -> Option<String> {
+    fn walk(
+        items: &[OutlineItem],
+        page: usize,
+        parent: &str,
+        fallback: &mut Option<(String, usize)>,
+    ) -> Option<String> {
+        for (index, item) in items.iter().enumerate() {
+            let key = outline_key(parent, index);
+            if item.page == page {
+                return Some(key);
+            }
+            if item.page <= page {
+                let replace = fallback.as_ref().is_none_or(|(_, best)| item.page >= *best);
+                if replace {
+                    *fallback = Some((key.clone(), item.page));
+                }
+            }
+            if let Some(found) = walk(&item.children, page, &key, fallback) {
+                return Some(found);
+            }
+        }
+        None
+    }
+    let mut fallback = None;
+    if let Some(exact) = walk(items, page, "", &mut fallback) {
+        return Some(exact);
+    }
+    fallback.map(|(key, _)| key)
+}
+
+fn outline_rows(
+    items: &[OutlineItem],
+    depth: usize,
+    parent_key: &str,
+    data: &SidebarData,
+) -> Vec<AnyElement> {
     let mut rows = Vec::new();
-    for item in items {
+    for (index, item) in items.iter().enumerate() {
+        let key = outline_key(parent_key, index);
+        let has_children = !item.children.is_empty();
+        let collapsed = data.collapsed.contains(&key);
+        let current = data.current_key.as_deref() == Some(key.as_str());
         let root = data.root.clone();
-        let page = item.page;
-        let active = data.active_page == page;
-        let row = div()
-            .id(format!("outline-{page}-{}", item.title))
+        let indent = 10.0 + 14.0 * depth as f32;
+
+        let mut row = div()
+            .id(format!("outline-{key}"))
             .w_full()
-            .px(px(10.0 + 16.0 * depth as f32))
-            .py(px(8.0))
+            .h(px(28.0))
+            .flex()
+            .items_center()
+            .gap(px(4.0))
+            .pl(px(indent))
+            .pr(px(6.0))
             .rounded(px(6.0))
             .text_sm()
-            .truncate()
-            .bg(if active {
+            .cursor(CursorStyle::PointingHand)
+            .bg(if current {
                 data.palette.selection
             } else {
                 gpui::rgba(0x00000000)
             })
-            .text_color(data.palette.text)
             .hover(move |style| {
-                if active {
+                if current {
                     style.bg(data.palette.highlight)
                 } else {
                     style.bg(data.palette.hover_overlay)
                 }
-            })
-            .active(move |style| style.bg(data.palette.active_overlay))
-            .cursor(CursorStyle::PointingHand)
-            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                let _ = root.update(cx, |root, cx| root.go_to_page(page, window, cx));
-            })
-            .child(item.title.clone())
-            .into_any_element();
-        rows.push(row);
-        rows.extend(outline_rows(&item.children, depth + 1, data));
+            });
+
+        // Indentation guides.
+        for level in 0..depth {
+            row = row.child(
+                div()
+                    .absolute()
+                    .left(px(10.0 + 14.0 * level as f32 + 5.0))
+                    .top_0()
+                    .bottom_0()
+                    .w(px(1.0))
+                    .bg(data.palette.border),
+            );
+        }
+
+        if has_children {
+            let toggle_root = root.clone();
+            let toggle_key = key.clone();
+            row = row.child(
+                div()
+                    .id(format!("outline-toggle-{key}"))
+                    .w(px(16.0))
+                    .h(px(16.0))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(4.0))
+                    .cursor(CursorStyle::PointingHand)
+                    .hover(move |style| style.bg(data.palette.hover_overlay))
+                    .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                        cx.stop_propagation();
+                        let _ = toggle_root.update(cx, |root, cx| {
+                            root.toggle_outline_collapsed(toggle_key.clone(), cx)
+                        });
+                    })
+                    .child(
+                        gpui::svg()
+                            .path(if collapsed {
+                                "icons/chevron-right.svg"
+                            } else {
+                                "icons/chevron-down.svg"
+                            })
+                            .w(px(12.0))
+                            .h(px(12.0))
+                            .text_color(data.palette.muted),
+                    ),
+            );
+        } else {
+            row = row.child(div().w(px(16.0)).flex_none());
+        }
+
+        let mut title = div().flex_1().min_w_0().truncate();
+        if item.italic {
+            title.text_style().font_style = Some(gpui::FontStyle::Italic);
+        }
+        if item.bold {
+            title = title.font_weight(gpui::FontWeight::MEDIUM);
+        }
+        let title_root = root.clone();
+        let title_url = item.url.clone();
+        let title_page = item.page;
+        let title = title.child(item.title.clone()).on_mouse_down(
+            MouseButton::Left,
+            move |_, window, cx| {
+                let _ = title_root.update(cx, |root, cx| {
+                    if let Some(url) = title_url.clone() {
+                        root.open_url(&url, cx);
+                    } else {
+                        root.go_to_page(title_page, window, cx);
+                    }
+                });
+            },
+        );
+        row = row.child(title);
+
+        if item.url.is_some() {
+            row = row.child(
+                gpui::svg()
+                    .path("icons/link.svg")
+                    .w(px(13.0))
+                    .h(px(13.0))
+                    .text_color(data.palette.muted),
+            );
+        }
+
+        rows.push(row.into_any_element());
+        if has_children && !collapsed {
+            rows.extend(outline_rows(&item.children, depth + 1, &key, data));
+        }
     }
     rows
 }
@@ -752,5 +885,35 @@ mod tests {
             (h1 / w1 - w0 / h0).abs() < 0.01,
             "rotated aspect should match: {w1}/{h1} vs {w0}/{h0}"
         );
+    }
+
+    fn outline_item(title: &str, page: usize, children: Vec<OutlineItem>) -> OutlineItem {
+        OutlineItem {
+            title: title.to_string(),
+            page,
+            url: None,
+            bold: false,
+            italic: false,
+            children,
+        }
+    }
+
+    #[test]
+    fn outline_keys_are_stable_paths() {
+        assert_eq!(outline_key("", 0), "0");
+        assert_eq!(outline_key("0", 2), "0-2");
+        assert_eq!(outline_key("0-2", 1), "0-2-1");
+    }
+
+    #[test]
+    fn current_outline_prefers_exact_then_nearest() {
+        let items = vec![
+            outline_item("A", 0, vec![outline_item("A1", 1, vec![])]),
+            outline_item("B", 5, vec![]),
+        ];
+        assert_eq!(current_outline_key(&items, 1), Some("0-0".to_string()));
+        assert_eq!(current_outline_key(&items, 3), Some("0".to_string()));
+        assert_eq!(current_outline_key(&items, 9), Some("1".to_string()));
+        assert_eq!(current_outline_key(&items, 0), Some("0".to_string()));
     }
 }

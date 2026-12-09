@@ -20,6 +20,7 @@ pub(crate) mod settings;
 mod settings_rows;
 mod sidebar;
 mod text_field;
+mod text_selection;
 mod top_bar;
 
 pub use root::Root;

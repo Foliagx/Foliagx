@@ -35,6 +35,9 @@ pub struct Settings {
     pub appearance: Option<f32>,
     pub font_family: String,
     pub font_size: f32,
+    /// Optional `#rrggbb` override for the highlight color. Empty means the
+    /// theme's built-in accent.
+    pub accent: Option<String>,
     pub progress_bar: bool,
     pub animations: bool,
     pub show_toolbar: bool,
@@ -53,6 +56,7 @@ impl Default for Settings {
             appearance: None,
             font_family: FONT_SYSTEM.to_string(),
             font_size: 16.0,
+            accent: None,
             progress_bar: true,
             animations: true,
             show_toolbar: true,
@@ -119,6 +123,10 @@ impl Settings {
 
     pub fn info_width(&self) -> f32 {
         self.info_width.clamp(MIN_INFO_WIDTH, MAX_INFO_WIDTH)
+    }
+
+    pub fn accent_color(&self) -> Option<gpui::Rgba> {
+        self.accent.as_deref().and_then(crate::theme::parse_hex)
     }
 
     pub fn font_family_name(&self) -> Option<&'static str> {

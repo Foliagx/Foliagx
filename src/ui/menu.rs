@@ -46,9 +46,117 @@ impl MenuEntry {
     }
 }
 
+const IS_MACOS: bool = cfg!(target_os = "macos");
+
+fn split_keys(token: &str) -> Vec<String> {
+    let mut parts = Vec::new();
+    let mut current = String::new();
+    for (index, ch) in token.char_indices() {
+        if ch == '-' {
+            if current.is_empty() {
+                if index > 0 {
+                    parts.push("-".to_string());
+                }
+            } else {
+                parts.push(std::mem::take(&mut current));
+            }
+        } else {
+            current.push(ch);
+        }
+    }
+    if !current.is_empty() {
+        parts.push(current);
+    }
+    parts
+}
+
+fn mac_key(part: &str) -> String {
+    match part.to_ascii_lowercase().as_str() {
+        "cmd" | "command" | "super" | "meta" => "⌘".to_string(),
+        "ctrl" | "control" => "⌘".to_string(),
+        "alt" | "option" | "opt" => "⌥".to_string(),
+        "shift" => "⇧".to_string(),
+        "enter" | "return" => "↩".to_string(),
+        "backspace" => "⌫".to_string(),
+        "delete" => "⌦".to_string(),
+        "escape" | "esc" => "⎋".to_string(),
+        "tab" => "⇥".to_string(),
+        "space" => "Space".to_string(),
+        "pageup" => "⇞".to_string(),
+        "pagedown" => "⇟".to_string(),
+        "home" => "↖".to_string(),
+        "end" => "↘".to_string(),
+        "left" => "←".to_string(),
+        "right" => "→".to_string(),
+        "up" => "↑".to_string(),
+        "down" => "↓".to_string(),
+        other => other.to_uppercase(),
+    }
+}
+
+fn windows_key(part: &str) -> String {
+    match part.to_ascii_lowercase().as_str() {
+        "ctrl" | "control" => "Ctrl".to_string(),
+        "shift" => "Shift".to_string(),
+        "alt" | "option" | "opt" => "Alt".to_string(),
+        "cmd" | "command" | "super" | "meta" => "Win".to_string(),
+        "enter" | "return" => "Enter".to_string(),
+        "backspace" => "Backspace".to_string(),
+        "delete" => "Del".to_string(),
+        "escape" | "esc" => "Esc".to_string(),
+        "pageup" => "PgUp".to_string(),
+        "pagedown" => "PgDn".to_string(),
+        "space" => "Space".to_string(),
+        "tab" => "Tab".to_string(),
+        other => other.to_uppercase(),
+    }
+}
+
+/// Turns stored keymap notation (`ctrl-shift-t`) or menu labels
+/// (`Ctrl Shift T`) into platform-appropriate groups of key labels. On macOS
+/// a `cmd` alternative replaces the `ctrl` one and modifiers collapse into
+/// glyphs; on Windows command-key alternatives are dropped entirely.
+fn shortcut_groups(shortcut: &str) -> Vec<Vec<String>> {
+    let groups: Vec<Vec<String>> = shortcut.split_whitespace().map(split_keys).collect();
+    let has_primary = groups.iter().any(|parts| {
+        parts.first().is_some_and(|part| {
+            matches!(
+                part.to_ascii_lowercase().as_str(),
+                "cmd" | "command" | "super" | "meta"
+            )
+        })
+    });
+    groups
+        .into_iter()
+        .filter(|parts| {
+            let Some(first) = parts.first() else {
+                return false;
+            };
+            let first = first.to_ascii_lowercase();
+            if IS_MACOS {
+                !(has_primary && matches!(first.as_str(), "ctrl" | "control"))
+            } else {
+                !matches!(first.as_str(), "cmd" | "command" | "super" | "meta")
+            }
+        })
+        .map(|parts| {
+            if IS_MACOS {
+                parts.iter().map(|part| mac_key(part)).collect()
+            } else {
+                parts.iter().map(|part| windows_key(part)).collect()
+            }
+        })
+        .collect()
+}
+
 pub fn keycaps(shortcut: &str, palette: Palette) -> AnyElement {
     let mut row = div().flex().flex_none().items_center().gap(px(2.0));
-    for key in shortcut.split_whitespace() {
+    for parts in shortcut_groups(shortcut) {
+        let label = if IS_MACOS {
+            parts.concat()
+        } else {
+            parts.join("+")
+        };
         row = row.child(
             div()
                 .h(px(17.0))
@@ -64,7 +172,7 @@ pub fn keycaps(shortcut: &str, palette: Palette) -> AnyElement {
                 .text_xs()
                 .text_color(palette.muted)
                 .font_features(super::root::tabular())
-                .child(key.to_string()),
+                .child(label),
         );
     }
     row.into_any_element()
@@ -227,6 +335,33 @@ pub fn panel(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn splits_literal_hyphen_key() {
+        assert_eq!(split_keys("ctrl--"), vec!["ctrl", "-"]);
+        assert_eq!(split_keys("cmd-shift-t"), vec!["cmd", "shift", "t"]);
+    }
+
+    #[test]
+    fn primary_shortcut_follows_the_platform() {
+        let groups = shortcut_groups("ctrl-o cmd-o");
+        assert_eq!(groups.len(), 1);
+        if IS_MACOS {
+            assert_eq!(groups[0], vec!["⌘", "O"]);
+        } else {
+            assert_eq!(groups[0], vec!["Ctrl", "O"]);
+        }
+    }
+
+    #[test]
+    fn menu_labels_use_platform_modifiers() {
+        let groups = shortcut_groups("Ctrl Shift T");
+        if IS_MACOS {
+            assert_eq!(groups, vec![vec!["⌘"], vec!["⇧"], vec!["T"]]);
+        } else {
+            assert_eq!(groups, vec![vec!["Ctrl"], vec!["Shift"], vec!["T"]]);
+        }
+    }
 
     #[test]
     fn items_keep_shortcut_enabled_and_selected_state() {

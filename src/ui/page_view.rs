@@ -1,4 +1,7 @@
-use std::{collections::HashMap, sync::{Arc, Mutex}};
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex},
+};
 
 use gpui::{
     AnyElement, App, InteractiveElement, IntoElement, ParentElement, SharedString, Styled,
@@ -11,15 +14,9 @@ use crate::theme::Palette;
 
 use super::{
     annotation::{OverlayData, overlay, screen_rect, text_overlay},
-    page_cache::{ImageKey, PageCache, PREVIEW_SCALE, RenderKey, to_render_image},
+    page_cache::{ImageKey, PREVIEW_SCALE, PageCache, RenderKey, to_render_image},
     root::Root,
 };
-
-#[derive(Clone, Copy, Debug, Default)]
-pub struct SelectionRect {
-    pub start: gpui::Point<gpui::Pixels>,
-    pub end: gpui::Point<gpui::Pixels>,
-}
 
 /// How far from the focused page a still-unrendered page may sit and still
 /// get a render kicked off when it becomes visible (e.g. after a page jump).
@@ -209,7 +206,9 @@ pub fn render_page_item(
             .annotation_draft
             .as_ref()
             .is_some_and(|annotation| annotation.page == index);
-    if has_annotations || data.annotation_selected.is_some() {
+    if super::annotation::ANNOTATIONS_ENABLED
+        && (has_annotations || data.annotation_selected.is_some())
+    {
         page = page.child(overlay(OverlayData {
             page: index,
             space: document.page(index).space(),

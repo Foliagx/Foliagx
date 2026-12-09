@@ -5812,6 +5812,7 @@ dependencies = [
  "hayro",
  "image",
  "lopdf 0.47.0",
+ "memchr",
  "pdf-extract",
  "raw-window-handle",
  "rayon",

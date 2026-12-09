@@ -92,9 +92,25 @@ pub trait CommandRegistry {
     fn key_bindings(&self) -> Vec<KeyBinding> {
         self.bindings()
             .iter()
+            .filter(|binding| cfg!(target_os = "macos") || !binding.keymap.starts_with("cmd-"))
+            // Bare letter keys (n/p/g) must not be static bindings: on
+            // Windows the binding dispatch happens before the IME, so a
+            // static binding swallows pinyin keystrokes mid-composition.
+            // They stay listed for display and are handled by a key listener.
+            .filter(|binding| !is_bare_letter(binding.keymap))
             .map(|binding| (binding.build)())
             .collect()
     }
+}
+
+/// `n`, `p`, `g`, `shift-g` style single-letter keymaps.
+pub(crate) fn is_bare_letter(keymap: &str) -> bool {
+    let key = keymap.strip_prefix("shift-").unwrap_or(keymap);
+    key.len() == 1
+        && key
+            .chars()
+            .next()
+            .is_some_and(|ch| ch.is_ascii_alphabetic())
 }
 
 #[derive(Default)]
@@ -243,6 +259,8 @@ impl CommandStore {
             builtin("shift-g", || {
                 KeyBinding::new("shift-g", LastPage, Some("Swiftleaf"))
             }),
+            builtin("v", || KeyBinding::new("v", TextTool, Some("Swiftleaf"))),
+            builtin("h", || KeyBinding::new("h", HandTool, Some("Swiftleaf"))),
             builtin("enter", || {
                 KeyBinding::new("enter", ConfirmSearch, Some("SearchField"))
             }),

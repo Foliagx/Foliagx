@@ -135,13 +135,9 @@ pub fn toggle_switch(on: bool, palette: Palette, animate: bool) -> impl IntoElem
         .h(px(16.0))
         .rounded(px(8.0))
         .relative()
-        .bg(if on {
-            palette.selected
-        } else {
-            palette.surface
-        })
+        .bg(if on { palette.accent } else { palette.surface })
         .border_1()
-        .border_color(if on { palette.selected } else { palette.border })
+        .border_color(if on { palette.accent } else { palette.border })
         .child(knob)
 }
 
@@ -187,11 +183,7 @@ pub fn select_button(
         .gap(px(6.0))
         .rounded(px(5.0))
         .border_1()
-        .border_color(if open {
-            palette.selected
-        } else {
-            palette.border
-        })
+        .border_color(if open { palette.accent } else { palette.border })
         .bg(palette.surface)
         .hover(move |style| style.bg(palette.hover_overlay))
         .cursor(CursorStyle::PointingHand)
@@ -426,32 +418,37 @@ pub fn progress_bar(
         .into_any_element()
 }
 
-/// Full-width indeterminate bar: the travelling segment scales with the
-/// parent container, so it stretches across the whole window (used while a
-/// document is being parsed in the background).
+/// Full-width determinate bar used while a document is opened. The filled
+/// portion animates from the previously reported percentage to the new one so
+/// coarse parse stages still look continuous.
 pub fn progress_bar_full(
     id: impl Into<gpui::ElementId>,
     palette: Palette,
+    from: u8,
+    to: u8,
     animate: bool,
 ) -> AnyElement {
-    let segment = 0.38_f32;
-    let bar = div()
+    let from = from.min(100) as f32 / 100.0;
+    let to = to.min(100) as f32 / 100.0;
+    let fill = div()
         .absolute()
+        .left(px(0.0))
         .top(px(0.0))
         .bottom(px(0.0))
-        .w(gpui::relative(segment))
         .rounded(px(1.0))
         .bg(palette.accent);
-    let bar: AnyElement = if animate {
-        bar.with_animation(
+    let fill: AnyElement = if animate {
+        fill.with_animation(
             id,
-            Animation::new(Duration::from_millis(1100)).repeat(),
-            move |el, delta| el.left(gpui::relative((1.0 - segment) * delta)),
+            Animation::new(Duration::from_millis(240)).with_easing(ease_out_quint()),
+            move |el, delta| {
+                let width = (from + (to - from) * delta).max(0.02);
+                el.w(gpui::relative(width))
+            },
         )
         .into_any_element()
     } else {
-        bar.left(gpui::relative((1.0 - segment) * 0.5))
-            .into_any_element()
+        fill.w(gpui::relative(to.max(0.02))).into_any_element()
     };
     div()
         .absolute()
@@ -461,7 +458,7 @@ pub fn progress_bar_full(
         .h(px(2.0))
         .overflow_hidden()
         .bg(palette.hover_overlay)
-        .child(bar)
+        .child(fill)
         .into_any_element()
 }
 

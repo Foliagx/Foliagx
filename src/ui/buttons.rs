@@ -53,7 +53,7 @@ fn base_button(
             if disabled {
                 style
             } else {
-                style.bg(palette.active_overlay)
+                style.bg(palette.active_accent())
             }
         })
 }
@@ -90,7 +90,7 @@ pub fn icon_button(
     action: impl Fn(&mut Root, &mut Window, &mut Context<Root>) + 'static,
 ) -> impl IntoElement {
     let color = if selected {
-        palette.on_selected
+        palette.accent
     } else {
         palette.text
     };
@@ -99,14 +99,14 @@ pub fn icon_button(
         BUTTON,
         disabled,
         if selected {
-            palette.active_overlay.into()
+            palette.selection.into()
         } else {
-            palette.hover_overlay.into()
+            palette.hover_accent().into()
         },
         palette,
     )
     .bg(if selected {
-        palette.selected
+        palette.selection
     } else {
         rgba(0x00000000)
     });
@@ -132,7 +132,7 @@ pub fn menu_button(
     tooltip: &'static str,
 ) -> impl IntoElement {
     let color = if selected {
-        palette.on_selected
+        palette.accent
     } else {
         palette.text
     };
@@ -141,14 +141,14 @@ pub fn menu_button(
         BUTTON,
         disabled,
         if selected {
-            palette.active_overlay.into()
+            palette.selection.into()
         } else {
-            palette.hover_overlay.into()
+            palette.hover_accent().into()
         },
         palette,
     )
     .bg(if selected {
-        palette.selected
+        palette.selection
     } else {
         rgba(0x00000000)
     })
@@ -183,7 +183,7 @@ pub fn nav_button(
         id,
         BUTTON_SMALL,
         disabled,
-        palette.hover_overlay.into(),
+        palette.hover_accent().into(),
         palette,
     );
     finish(
@@ -224,14 +224,14 @@ pub fn text_button(
             if disabled {
                 style
             } else {
-                style.bg(palette.hover_overlay)
+                style.bg(palette.hover_accent())
             }
         })
         .active(move |style| {
             if disabled {
                 style
             } else {
-                style.bg(palette.active_overlay)
+                style.bg(palette.active_accent())
             }
         });
     finish(
