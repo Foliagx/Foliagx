@@ -25,7 +25,7 @@ use crate::{
 
 use super::{
     annotation::AnnotationState,
-    controls::progress_bar,
+    controls::progress_bar_full,
     editor::Editor,
     extensions::{CommandStore, PanelStore, ThemeRegistry, ThemeStore},
     info::{InfoData, InfoFields, panel as info_panel},
@@ -643,18 +643,16 @@ impl Render for Root {
         }
         if self.opening {
             // A large document can take many seconds to parse in the
-            // background; without this indicator the app looks frozen.
+            // background; without this indicator the app looks frozen. The
+            // bar spans the full window width just under the toolbar.
             root_element = root_element.child(
                 div()
                     .absolute()
-                    .top(px(50.0))
+                    .top(px(48.0))
                     .left_0()
                     .right_0()
-                    .flex()
-                    .justify_center()
-                    .child(progress_bar(
+                    .child(progress_bar_full(
                         "open-progress",
-                        220.0,
                         palette,
                         self.settings.animations,
                     )),

@@ -426,6 +426,45 @@ pub fn progress_bar(
         .into_any_element()
 }
 
+/// Full-width indeterminate bar: the travelling segment scales with the
+/// parent container, so it stretches across the whole window (used while a
+/// document is being parsed in the background).
+pub fn progress_bar_full(
+    id: impl Into<gpui::ElementId>,
+    palette: Palette,
+    animate: bool,
+) -> AnyElement {
+    let segment = 0.38_f32;
+    let bar = div()
+        .absolute()
+        .top(px(0.0))
+        .bottom(px(0.0))
+        .w(gpui::relative(segment))
+        .rounded(px(1.0))
+        .bg(palette.accent);
+    let bar: AnyElement = if animate {
+        bar.with_animation(
+            id,
+            Animation::new(Duration::from_millis(1100)).repeat(),
+            move |el, delta| el.left(gpui::relative((1.0 - segment) * delta)),
+        )
+        .into_any_element()
+    } else {
+        bar.left(gpui::relative((1.0 - segment) * 0.5))
+            .into_any_element()
+    };
+    div()
+        .absolute()
+        .left(px(0.0))
+        .right(px(0.0))
+        .top(px(0.0))
+        .h(px(2.0))
+        .overflow_hidden()
+        .bg(palette.hover_overlay)
+        .child(bar)
+        .into_any_element()
+}
+
 pub fn slider_value_label(value: &str, palette: Palette) -> impl IntoElement {
     div()
         .w(px(44.0))
