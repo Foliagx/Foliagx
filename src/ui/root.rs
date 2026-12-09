@@ -619,8 +619,11 @@ impl Render for Root {
             crate::apply_window_frame(window, self.vibrancy);
             self.pending_background_apply = false;
         }
-        let palette = self.palette;
         let has_doc = self.document.is_some();
+        let mut palette = self.palette;
+        if !has_doc {
+            palette.border = gpui::rgba(0x00000000);
+        }
         let page_count = self.page_count();
         if self.current_page >= page_count && page_count > 0 {
             self.current_page = page_count - 1;
