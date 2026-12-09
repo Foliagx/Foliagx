@@ -194,6 +194,7 @@ impl Root {
                 let mut list = div()
                     .id("empty-recent")
                     .w_full()
+                    .h(px(52.0 * paths.len() as f32 + 2.0))
                     .max_h(px(320.0))
                     .flex()
                     .flex_col()
