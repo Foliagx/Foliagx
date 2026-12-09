@@ -12,9 +12,16 @@
   <a href="https://github.com/PotatoZhou/swiftleaf/pulls"><img src="https://img.shields.io/badge/PRs-welcome-brightgreen.svg" alt="PRs Welcome"></a>
 </p>
 
-<p align="center">
-  <img src="docs/screenshot.png" alt="Swiftleaf reading a PDF" width="960">
-</p>
+<table>
+  <tr>
+    <td align="center"><img src="pics/light.png" alt="Swiftleaf reading a PDF in the light theme" width="460"></td>
+    <td align="center"><img src="pics/dark.png" alt="Swiftleaf reading a PDF in the dark theme" width="460"></td>
+  </tr>
+  <tr>
+    <td align="center">Light</td>
+    <td align="center">Dark</td>
+  </tr>
+</table>
 
 ## Features
 

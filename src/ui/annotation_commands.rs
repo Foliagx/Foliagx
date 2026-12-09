@@ -13,7 +13,8 @@ use crate::actions::{
 
 use super::{
     annotation::{self, AnnotationTool, Drag, DragMode},
-    root::{Root, ViewMode},};
+    root::{Root, ViewMode},
+};
 
 type PointerPage = (usize, (f32, f32), (f32, f32));
 
@@ -697,5 +698,3 @@ impl Root {
         }
     }
 }
-
-

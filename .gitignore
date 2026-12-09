@@ -8,3 +8,6 @@ DESIGN_NOTES.md
 Thumbs.db
 *.vsix
 .comate
+/.security/
+/logs-*.zip
+/~/

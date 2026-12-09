@@ -102,12 +102,12 @@ fn resolve_target(
             .and_then(|value| value.as_name().ok())
             .and_then(|raw| std::str::from_utf8(raw).ok())
             .unwrap_or("");
-        if subtype == "URI" {
-            if let Ok(uri) = action.get(b"URI") {
-                let url = object_text(uri);
-                if !url.is_empty() {
-                    return (None, Some(url));
-                }
+        if subtype == "URI"
+            && let Ok(uri) = action.get(b"URI")
+        {
+            let url = object_text(uri);
+            if !url.is_empty() {
+                return (None, Some(url));
             }
         }
         if matches!(subtype, "GoTo" | "GoToR")

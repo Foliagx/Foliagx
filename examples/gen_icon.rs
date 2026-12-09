@@ -1,6 +1,6 @@
 use std::path::Path;
 
-const SIZES: [u32; 8] = [16, 24, 32, 48, 64, 128, 256, 512];
+const SIZES: [u32; 7] = [16, 24, 32, 48, 64, 128, 256];
 
 fn straight_rgba(premultiplied: &[u8]) -> Vec<u8> {
     premultiplied

@@ -683,7 +683,7 @@ pub fn outline_key(parent: &str, index: usize) -> String {
 }
 
 /// Key of the row to mark as current: an exact page match if present,
-/// otherwise the last row whose page is at or before `page`.
+/// otherwise the last top-level row whose page is at or before `page`.
 pub fn current_outline_key(items: &[OutlineItem], page: usize) -> Option<String> {
     fn walk(
         items: &[OutlineItem],
@@ -697,7 +697,8 @@ pub fn current_outline_key(items: &[OutlineItem], page: usize) -> Option<String>
                 return Some(key);
             }
             if item.page <= page {
-                let replace = fallback.as_ref().is_none_or(|(_, best)| item.page >= *best);
+                let replace = parent.is_empty()
+                    && fallback.as_ref().is_none_or(|(_, best)| item.page > *best);
                 if replace {
                     *fallback = Some((key.clone(), item.page));
                 }

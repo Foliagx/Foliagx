@@ -18,8 +18,7 @@ use crate::{
 };
 use gpui::{
     Animation, AnimationExt, AnyElement, Context, CursorStyle, InteractiveElement, IntoElement,
-    MouseButton, ParentElement, StatefulInteractiveElement, Styled, div, ease_out_quint,
-    hsla, px,
+    MouseButton, ParentElement, StatefulInteractiveElement, Styled, div, ease_out_quint, hsla, px,
 };
 use std::{cell::RefCell, rc::Rc, time::Duration};
 impl Root {
@@ -232,7 +231,11 @@ impl Root {
         // Only the category content animates (keyed by category and wrapped
         // in `content.with_animation` above); the panel stays at its natural
         // height and the window is never resized.
-        let measured: AnyElement = div().w(px(700.0)).items_start().child(panel).into_any_element();
+        let measured: AnyElement = div()
+            .w(px(700.0))
+            .items_start()
+            .child(panel)
+            .into_any_element();
 
         let overlay = div()
             .id("settings-backdrop")

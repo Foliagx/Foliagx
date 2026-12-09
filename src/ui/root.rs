@@ -8,11 +8,10 @@ use std::{
 };
 
 use gpui::{
-    AnimationExt, App, AppContext, Context, CursorStyle, DispatchPhase, ExternalPaths,
-    FocusHandle, Focusable, FontFeatures, InteractiveElement, IntoElement, MouseButton,
-    MouseMoveEvent, MouseUpEvent, ParentElement, Render, ScrollHandle, SharedString,
-    StatefulInteractiveElement, Styled, UniformListScrollHandle, Window, canvas, div, px,
-    uniform_list,
+    AnimationExt, App, AppContext, Context, CursorStyle, DispatchPhase, ExternalPaths, FocusHandle,
+    Focusable, FontFeatures, InteractiveElement, IntoElement, MouseButton, MouseMoveEvent,
+    MouseUpEvent, ParentElement, Render, ScrollHandle, SharedString, StatefulInteractiveElement,
+    Styled, UniformListScrollHandle, Window, canvas, div, px, uniform_list,
 };
 use swiftleaf::pdf::annotations::PdfRect;
 use swiftleaf::pdf::{PdfDocument, SearchHit};
