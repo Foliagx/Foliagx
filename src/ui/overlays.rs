@@ -125,7 +125,36 @@ impl Root {
             .flex()
             .flex_col()
             .gap(px(24.0))
-            .child(open);
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap(px(16.0))
+                    .child(
+                        div()
+                            .w(px(64.0))
+                            .h(px(64.0))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(
+                                svg()
+                                    .path("icons/leaf.svg")
+                                    .w(px(56.0))
+                                    .h(px(56.0))
+                                    .text_color(palette.accent),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .text_2xl()
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(palette.text)
+                            .child("Swiftleaf"),
+                    )
+                    .child(open),
+            );
 
         if has_recent {
             content = content.child(

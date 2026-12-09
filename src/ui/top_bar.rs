@@ -313,13 +313,12 @@ impl Root {
         cx: &mut Context<Self>,
         palette: Palette,
     ) -> impl IntoElement {
-        let has_doc = self.document.is_some();
         let file_name = self
             .path
             .as_ref()
             .and_then(|path| path.file_name())
             .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_default();
+            .unwrap_or_else(|| "Swiftleaf".to_string());
         let bar = div()
             .id("floating-toolbar")
             .h(px(48.0))
@@ -337,16 +336,13 @@ impl Root {
                     cx.stop_propagation();
                 }
             })
-            .child(if has_doc {
+            .child(
                 svg()
                     .path("icons/leaf.svg")
                     .w(px(15.0))
                     .h(px(15.0))
-                    .text_color(palette.muted)
-                    .into_any_element()
-            } else {
-                div().w(px(15.0)).into_any_element()
-            })
+                    .text_color(palette.muted),
+            )
             .child(
                 div()
                     .flex_1()
@@ -541,7 +537,25 @@ impl Root {
                 .child(file_name)
                 .into_any_element()
         } else {
-            div().into_any_element()
+            div()
+                .flex()
+                .items_center()
+                .gap(px(6.0))
+                .child(
+                    svg()
+                        .path("icons/leaf.svg")
+                        .w(px(15.0))
+                        .h(px(15.0))
+                        .text_color(palette.muted),
+                )
+                .child(
+                    div()
+                        .text_sm()
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .text_color(palette.muted)
+                        .child("Swiftleaf"),
+                )
+                .into_any_element()
         };
 
         let zoom_label: gpui::AnyElement = if has_doc {

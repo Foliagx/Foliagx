@@ -27,6 +27,7 @@ pub(crate) fn apply_window_frame(window: &gpui::Window, vibrancy: Vibrancy) {
         DWMSBT_NONE, DWMSBT_TRANSIENTWINDOW, DWMWA_BORDER_COLOR, DWMWA_CAPTION_COLOR,
         DWMWA_COLOR_NONE, DWMWA_SYSTEMBACKDROP_TYPE, DwmSetWindowAttribute,
     };
+    use windows_sys::Win32::UI::WindowsAndMessaging::{ICON_SMALL, SendMessageW, WM_SETICON};
 
     let Ok(handle) = HasWindowHandle::window_handle(window) else {
         return;
@@ -82,6 +83,7 @@ pub(crate) fn apply_window_frame(window: &gpui::Window, vibrancy: Vibrancy) {
             &none as *const u32 as *const core::ffi::c_void,
             std::mem::size_of::<u32>() as u32,
         );
+        SendMessageW(hwnd, WM_SETICON, ICON_SMALL as usize, 0);
     }
 }
 
