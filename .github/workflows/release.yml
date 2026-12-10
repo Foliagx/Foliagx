@@ -40,7 +40,8 @@ jobs:
       - uses: lukka/get-cmake@latest
       - run: choco install nsis -y --no-progress
       - run: cargo build --release
-      - run: makensis /V4 scripts\installer\windows\Foliagx.nsi
+      - run: |
+          & "C:\Program Files (x86)\NSIS\makensis.exe" /V4 scripts\installer\windows\Foliagx.nsi
       - uses: actions/upload-artifact@v4
         with:
           name: foliagx-windows-x64
