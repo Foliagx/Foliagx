@@ -2,6 +2,7 @@
 /prd.md
 /docs/prd/
 /docs/internal/
+/docs/screenshot.png
 *.local.md
 DESIGN_NOTES.md
 .DS_Store
