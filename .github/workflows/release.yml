@@ -38,6 +38,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: ilammy/msvc-dev-cmd@v1
       - uses: lukka/get-cmake@latest
+      - run: choco install nsis -y --no-progress
       - run: cargo build --release
       - run: makensis /V4 scripts\installer\windows\Foliagx.nsi
       - uses: actions/upload-artifact@v4
