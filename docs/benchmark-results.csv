@@ -1,7 +1,7 @@
 document,pages,size_mb,engine,median_ms,p95_ms,pages_per_second,peak_rss_mb
-BoostedTree,41,1.4,Swiftleaf,3.20,6.02,291.4,49.3
+BoostedTree,41,1.4,Foliagx,3.20,6.02,291.4,49.3
 BoostedTree,41,1.4,pdf.js,9.87,20.98,85.2,159.9
-Bishop,703,9.8,Swiftleaf,3.91,6.12,241.4,152.7
+Bishop,703,9.8,Foliagx,3.91,6.12,241.4,152.7
 Bishop,703,9.8,pdf.js,17.90,28.42,53.0,558.3
-MongoDB,414,83.2,Swiftleaf,8.84,10.66,112.7,200.7
+MongoDB,414,83.2,Foliagx,8.84,10.66,112.7,200.7
 MongoDB,414,83.2,pdf.js,148.88,169.28,6.7,1529.9

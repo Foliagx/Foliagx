@@ -1,4 +1,4 @@
-<h1 align="center">Swiftleaf PDF</h1>
+<h1 align="center">Foliagx PDF</h1>
 
 <p align="center">A fast, native PDF reader built in Rust with GPUI.</p>
 
@@ -6,13 +6,13 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue.svg" alt="License"></a>
   <img src="https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-lightgrey" alt="Platform">
   <img src="https://img.shields.io/badge/Rust-2024-orange" alt="Rust Edition">
-  <a href="https://github.com/PotatoZhou/swiftleaf/pulls"><img src="https://img.shields.io/badge/PRs-welcome-brightgreen.svg" alt="PRs Welcome"></a>
+  <a href="https://github.com/Foliagx/Foliagx/pulls"><img src="https://img.shields.io/badge/PRs-welcome-brightgreen.svg" alt="PRs Welcome"></a>
 </p>
 
 <table>
   <tr>
-    <td align="center"><img src="pics/light.png" alt="Swiftleaf reading a PDF in the light theme" width="460"></td>
-    <td align="center"><img src="pics/dark.png" alt="Swiftleaf reading a PDF in the dark theme" width="460"></td>
+    <td align="center"><img src="pics/light.png" alt="Foliagx reading a PDF in the light theme" width="460"></td>
+    <td align="center"><img src="pics/dark.png" alt="Foliagx reading a PDF in the dark theme" width="460"></td>
   </tr>
 </table>
 
@@ -41,34 +41,34 @@ Download a release artifact for your platform. Every tagged release publishes a 
 ### macOS
 
 ```sh
-tar -xzf swiftleaf-universal-apple-darwin.tar.gz
-./swiftleaf
+tar -xzf foliagx-universal-apple-darwin.tar.gz
+./foliagx
 ```
 
 ### Windows
 
-Run `swiftleaf-0.1.0-x64-setup.exe`, or extract `swiftleaf.exe` from the release archive.
+Run `foliagx-0.1.0-x64-setup.exe`, or extract `foliagx.exe` from the release archive.
 
 ### Linux
 
 ```sh
-chmod +x Swiftleaf-x86_64.AppImage
-./Swiftleaf-x86_64.AppImage
+chmod +x foliagx-x86_64.AppImage
+./foliagx-x86_64.AppImage
 ```
 
 or install the deb package:
 
 ```sh
-sudo apt install ./swiftleaf_0.1.0_amd64.deb
+sudo apt install ./foliagx_0.1.0_amd64.deb
 ```
 
 ### Build from source
 
 ```sh
-git clone https://github.com/PotatoZhou/swiftleaf.git
-cd swiftleaf
+git clone https://github.com/Foliagx/Foliagx.git
+cd foliagx
 cargo build --release
-./target/release/swiftleaf
+./target/release/foliagx
 ```
 
 Windows source builds need the Visual Studio C++ build tools and Windows 10 SDK.
@@ -79,7 +79,7 @@ The suite is reproducible and ships with the repository:
 
 ```sh
 cargo bench --bench pdf_pipeline -- --save-baseline local
-bash scripts/compare-readers.sh swiftleaf.csv scripts/readers.example.tsv comparison.csv
+bash scripts/compare-readers.sh foliagx.csv scripts/readers.example.tsv comparison.csv
 ```
 
 The wall-clock numbers below use three books built from the official Rust mdBook sources by [Rust eBooks](https://artur-sulej.github.io/rust-ebooks/). The PDFs are not vendored; fetch and measure them with:
@@ -98,7 +98,7 @@ done
 
 `benches/pdf_pipeline.rs` measures document open, page render at three scales and full-text search over a generated 32-page PDF. `examples/bench.rs` emits CSV or JSON for cold open, render, thumbnail, search and a sequential scroll-render cadence. The cadence is a CPU-side proxy, not a GUI frame counter. `examples/scroll_stress.rs` walks every page once, reporting median, p95 and maximum render latency plus resident-memory growth so long-scroll leaks show up before a release.
 
-Fill `scripts/readers.example.tsv` with measured values for other readers before publishing a cross-platform comparison; the script merges them with Swiftleaf numbers and never invents data. Pull requests run `scripts/check-bench-regression.sh` against the cached `main` criterion baseline and fail when any median regresses by more than 10%.
+Fill `scripts/readers.example.tsv` with measured values for other readers before publishing a cross-platform comparison; the script merges them with Foliagx numbers and never invents data. Pull requests run `scripts/check-bench-regression.sh` against the cached `main` criterion baseline and fail when any median regresses by more than 10%.
 
 ### Measured results
 

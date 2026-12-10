@@ -1,8 +1,8 @@
 use std::collections::HashMap;
 
 use gpui::{Pixels, Point, ScrollHandle};
-use swiftleaf::pdf::PdfDocument;
-use swiftleaf::pdf::annotations::PdfRect;
+use foliagx::pdf::PdfDocument;
+use foliagx::pdf::annotations::PdfRect;
 
 /// The left-button tool used when no annotation tool is active.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Default)]
@@ -60,7 +60,7 @@ pub fn build_runs(document: &PdfDocument, pages: &[usize]) -> Vec<Run> {
             continue;
         }
         let space = document.page(page).space();
-        let mut ordered: Vec<&swiftleaf::pdf::TextSpan> = spans.iter().collect();
+        let mut ordered: Vec<&foliagx::pdf::TextSpan> = spans.iter().collect();
         ordered.sort_by(|a, b| a.y.total_cmp(&b.y).then(a.x.total_cmp(&b.x)));
         for span in ordered {
             if span.text.is_empty() {

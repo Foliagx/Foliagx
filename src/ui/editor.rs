@@ -7,7 +7,7 @@ use gpui::{
     SharedString, StatefulInteractiveElement, Styled, UTF16Selection, Window, canvas, div, font,
     px, size,
 };
-use swiftleaf::latex::{CompileError, TextBuffer, TokenKind, command_completions, tokenize};
+use foliagx::latex::{CompileError, TextBuffer, TokenKind, command_completions, tokenize};
 
 use crate::{
     actions::{
@@ -168,7 +168,7 @@ impl Editor {
             return;
         };
         let output = path.parent().unwrap_or(std::path::Path::new("."));
-        match swiftleaf::latex::compile("pdflatex", &path, output) {
+        match foliagx::latex::compile("pdflatex", &path, output) {
             Ok(result) => self.set_errors(result.errors, cx),
             Err(err) => self.set_errors(
                 vec![CompileError {

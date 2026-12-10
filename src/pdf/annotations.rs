@@ -1,7 +1,7 @@
 use lopdf::{Dictionary, Document, Object, ObjectId};
 
-const OWNED_PREFIX: &str = "swiftleaf-";
-pub(crate) const OWNED_MARKER: &[u8] = b"swiftleaf-";
+const OWNED_PREFIX: &str = "Foliagx-";
+pub(crate) const OWNED_MARKER: &[u8] = b"Foliagx-";
 const MAX_UNDO: usize = 50;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -312,7 +312,7 @@ pub fn has_owned_annotations(bytes: &[u8]) -> bool {
     super::scan::contains(bytes, OWNED_MARKER)
 }
 
-/// Remove Swiftleaf-owned annotations from the rendered document, returning
+/// Remove Foliagx-owned annotations from the rendered document, returning
 /// the render bytes plus the editable annotation model.
 pub fn load_owned(bytes: &[u8]) -> Result<(Vec<u8>, Vec<Annotation>), String> {
     if !has_owned_annotations(bytes) {
@@ -566,7 +566,7 @@ mod tests {
             b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /Annots [5 0 R 6 0 R] >>"
                 .to_vec(),
             b"<< /Length 0 >>\nstream\n\nendstream".to_vec(),
-            b"<< /Type /Annot /Subtype /Highlight /Rect [10 20 60 40] /NM (swiftleaf-42) /C [1 0.8 0.2] /QuadPoints [10 40 60 40 10 20 60 20] /T (Me) >>".to_vec(),
+            b"<< /Type /Annot /Subtype /Highlight /Rect [10 20 60 40] /NM (Foliagx-42) /C [1 0.8 0.2] /QuadPoints [10 40 60 40 10 20 60 20] /T (Me) >>".to_vec(),
             b"<< /Type /Annot /Subtype /Text /Rect [0 0 10 10] /NM (third-party) >>".to_vec(),
         ];
         let mut pdf = b"%PDF-1.4\n".to_vec();
@@ -641,7 +641,7 @@ mod tests {
         assert_eq!(annotation.rect, PdfRect::new(10.0, 60.0, 50.0, 20.0));
         assert_eq!(annotation.quads.len(), 1);
         assert_eq!(annotation.author, "Me");
-        assert!(!stripped.windows(10).any(|window| window == b"swiftleaf-"));
+        assert!(!stripped.windows(10).any(|window| window == b"Foliagx-"));
         assert!(
             stripped
                 .windows(b"third-party".len())

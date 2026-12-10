@@ -2,7 +2,7 @@ use std::hint::black_box;
 use std::path::PathBuf;
 use std::time::Instant;
 
-use swiftleaf::pdf::PdfDocument;
+use foliagx::pdf::PdfDocument;
 
 struct Config {
     path: Option<PathBuf>,
@@ -149,7 +149,7 @@ fn main() {
     let config = Config::parse();
     let mut temp_path = None;
     let path = if let Some(pages) = config.synthetic {
-        let path = std::env::temp_dir().join(format!("swiftleaf_scroll_{pages}.pdf"));
+        let path = std::env::temp_dir().join(format!("Foliagx_scroll_{pages}.pdf"));
         std::fs::write(&path, synthetic_pdf(pages)).expect("write synthetic fixture");
         temp_path = Some(path.clone());
         path

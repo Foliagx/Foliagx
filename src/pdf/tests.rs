@@ -41,7 +41,7 @@ fn sample_pdf() -> Vec<u8> {
 
 #[test]
 fn open_render_and_search() {
-    let path = std::env::temp_dir().join("swiftleaf_smoke.pdf");
+    let path = std::env::temp_dir().join("Foliagx_smoke.pdf");
     std::fs::write(&path, sample_pdf()).unwrap();
     let doc = PdfDocument::open(&path, None).unwrap();
     assert_eq!(doc.page_count(), 1);
@@ -66,7 +66,7 @@ fn open_render_and_search() {
 
 #[test]
 fn metadata_edits_survive_save() {
-    let path = std::env::temp_dir().join("swiftleaf_metadata.pdf");
+    let path = std::env::temp_dir().join("Foliagx_metadata.pdf");
     std::fs::write(&path, sample_pdf()).unwrap();
     let doc = PdfDocument::open(&path, None).unwrap();
     {
@@ -87,7 +87,7 @@ fn metadata_edits_survive_save() {
 fn saved_annotations_render_in_exported_bytes() {
     use super::annotations::{Annotation, AnnotationKind, PdfRect};
 
-    let path = std::env::temp_dir().join("swiftleaf_annotation_render.pdf");
+    let path = std::env::temp_dir().join("Foliagx_annotation_render.pdf");
     std::fs::write(&path, sample_pdf()).unwrap();
     let doc = PdfDocument::open(&path, None).unwrap();
     doc.annotations().lock().unwrap().add(Annotation::new(
@@ -125,7 +125,7 @@ fn saved_annotations_render_in_exported_bytes() {
 
 #[test]
 fn renders_pages_from_multiple_threads() {
-    let path = std::env::temp_dir().join("swiftleaf_render_parallel.pdf");
+    let path = std::env::temp_dir().join("Foliagx_render_parallel.pdf");
     std::fs::write(&path, sample_pdf()).unwrap();
     let doc = PdfDocument::open(&path, None).unwrap();
     let doc = std::sync::Arc::new(doc);
@@ -149,7 +149,7 @@ fn renders_pages_from_multiple_threads() {
 
 #[test]
 fn cancellable_render_drops_pages_outside_the_focus_window() {
-    let path = std::env::temp_dir().join("swiftleaf_render_cancel.pdf");
+    let path = std::env::temp_dir().join("Foliagx_render_cancel.pdf");
     std::fs::write(&path, sample_pdf()).unwrap();
     let doc = PdfDocument::open(&path, None).unwrap();
     doc.set_view_focus(1000);
@@ -216,7 +216,7 @@ fn reused_render_context_matches_fresh_renders() {
 
 #[test]
 fn repeated_renders_reuse_the_render_thread() {
-    let path = std::env::temp_dir().join("swiftleaf_render_reuse.pdf");
+    let path = std::env::temp_dir().join("Foliagx_render_reuse.pdf");
     std::fs::write(&path, sample_pdf()).unwrap();
     let doc = PdfDocument::open(&path, None).unwrap();
     let expected = doc.render_page(0, 2.0).unwrap();
@@ -229,7 +229,7 @@ fn repeated_renders_reuse_the_render_thread() {
 
 #[test]
 fn render_rejects_invalid_requests() {
-    let path = std::env::temp_dir().join("swiftleaf_render_invalid.pdf");
+    let path = std::env::temp_dir().join("Foliagx_render_invalid.pdf");
     std::fs::write(&path, sample_pdf()).unwrap();
     let doc = PdfDocument::open(&path, None).unwrap();
     assert!(

@@ -21,15 +21,15 @@ jobs:
       - run: |
           mkdir -p dist
           lipo -create \
-            target/x86_64-apple-darwin/release/swiftleaf \
-            target/aarch64-apple-darwin/release/swiftleaf \
-            -output dist/swiftleaf
-          chmod +x dist/swiftleaf
-          tar -czf swiftleaf-universal-apple-darwin.tar.gz -C dist swiftleaf
+            target/x86_64-apple-darwin/release/foliagx \
+            target/aarch64-apple-darwin/release/foliagx \
+            -output dist/foliagx
+          chmod +x dist/foliagx
+          tar -czf Foliagx-universal-apple-darwin.tar.gz -C dist Foliagx
       - uses: actions/upload-artifact@v4
         with:
-          name: swiftleaf-macos-universal
-          path: swiftleaf-universal-apple-darwin.tar.gz
+          name: Foliagx-macos-universal
+          path: Foliagx-universal-apple-darwin.tar.gz
 
   windows:
     runs-on: windows-latest
@@ -39,13 +39,13 @@ jobs:
       - uses: ilammy/msvc-dev-cmd@v1
       - uses: lukka/get-cmake@latest
       - run: cargo build --release
-      - run: makensis /V4 scripts\installer\windows\swiftleaf.nsi
+      - run: makensis /V4 scripts\installer\windows\Foliagx.nsi
       - uses: actions/upload-artifact@v4
         with:
-          name: swiftleaf-windows-x64
+          name: foliagx-windows-x64
           path: |
-            swiftleaf-0.1.0-x64-setup.exe
-            target/release/swiftleaf.exe
+            foliagx-0.1.0-x64-setup.exe
+            target/release/foliagx.exe
 
   linux:
     runs-on: ubuntu-latest
@@ -55,22 +55,22 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y libfuse2
       - run: cargo build --release
       - run: cargo install cargo-deb --locked
-      - run: cargo deb --no-build --output swiftleaf_0.1.0_amd64.deb
+      - run: cargo deb --no-build --output foliagx_0.1.0_amd64.deb
       - name: build AppImage
         run: |
           curl -L -o linuxdeploy.AppImage https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-x86_64.AppImage
           curl -L -o linuxdeploy-plugin-appimage.AppImage https://github.com/linuxdeploy/linuxdeploy-plugin-appimage/releases/download/continuous/linuxdeploy-plugin-appimage-x86_64.AppImage
           chmod +x linuxdeploy.AppImage linuxdeploy-plugin-appimage.AppImage
           mkdir -p AppDir/usr/bin AppDir/usr/share/applications AppDir/usr/share/icons/hicolor/scalable/apps
-          cp target/release/swiftleaf AppDir/usr/bin/swiftleaf
-          cp resources/linux/swiftleaf.desktop AppDir/usr/share/applications/swiftleaf.desktop
-          cp resources/linux/swiftleaf.desktop AppDir/swiftleaf.desktop
-          cp assets/icon.svg AppDir/usr/share/icons/hicolor/scalable/apps/swiftleaf.svg
-          cp assets/icon.svg AppDir/swiftleaf.svg
-          ./linuxdeploy.AppImage --appdir AppDir --desktop-file AppDir/swiftleaf.desktop --icon-file AppDir/swiftleaf.svg --output appimage
+          cp target/release/foliagx AppDir/usr/bin/foliagx
+          cp resources/linux/foliagx.desktop AppDir/usr/share/applications/foliagx.desktop
+          cp resources/linux/foliagx.desktop AppDir/foliagx.desktop
+          cp assets/icon.svg AppDir/usr/share/icons/hicolor/scalable/apps/foliagx.svg
+          cp assets/icon.svg AppDir/foliagx.svg
+          ./linuxdeploy.AppImage --appdir AppDir --desktop-file AppDir/foliagx.desktop --icon-file AppDir/foliagx.svg --output appimage
       - uses: actions/upload-artifact@v4
         with:
-          name: swiftleaf-linux
+          name: foliagx-linux
           path: |
-            swiftleaf_0.1.0_amd64.deb
-            Swiftleaf-x86_64.AppImage
+            foliagx_0.1.0_amd64.deb
+            foliagx-x86_64.AppImage

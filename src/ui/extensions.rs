@@ -123,144 +123,144 @@ impl CommandStore {
         let mut store = Self::default();
         let commands: Vec<CommandBinding> = vec![
             builtin("ctrl-o", || {
-                KeyBinding::new("ctrl-o", Open, Some("Swiftleaf"))
+                KeyBinding::new("ctrl-o", Open, Some("Foliagx"))
             }),
             builtin("cmd-o", || {
-                KeyBinding::new("cmd-o", Open, Some("Swiftleaf"))
+                KeyBinding::new("cmd-o", Open, Some("Foliagx"))
             }),
             builtin("ctrl-f", || {
-                KeyBinding::new("ctrl-f", Search, Some("Swiftleaf"))
+                KeyBinding::new("ctrl-f", Search, Some("Foliagx"))
             }),
             builtin("cmd-f", || {
-                KeyBinding::new("cmd-f", Search, Some("Swiftleaf"))
+                KeyBinding::new("cmd-f", Search, Some("Foliagx"))
             }),
             builtin("ctrl-=", || {
-                KeyBinding::new("ctrl-=", ZoomIn, Some("Swiftleaf"))
+                KeyBinding::new("ctrl-=", ZoomIn, Some("Foliagx"))
             }),
             builtin("cmd-=", || {
-                KeyBinding::new("cmd-=", ZoomIn, Some("Swiftleaf"))
+                KeyBinding::new("cmd-=", ZoomIn, Some("Foliagx"))
             }),
             builtin("ctrl--", || {
-                KeyBinding::new("ctrl--", ZoomOut, Some("Swiftleaf"))
+                KeyBinding::new("ctrl--", ZoomOut, Some("Foliagx"))
             }),
             builtin("cmd--", || {
-                KeyBinding::new("cmd--", ZoomOut, Some("Swiftleaf"))
+                KeyBinding::new("cmd--", ZoomOut, Some("Foliagx"))
             }),
             builtin("ctrl-0", || {
-                KeyBinding::new("ctrl-0", ResetZoom, Some("Swiftleaf"))
+                KeyBinding::new("ctrl-0", ResetZoom, Some("Foliagx"))
             }),
             builtin("cmd-0", || {
-                KeyBinding::new("cmd-0", ResetZoom, Some("Swiftleaf"))
+                KeyBinding::new("cmd-0", ResetZoom, Some("Foliagx"))
             }),
             builtin("ctrl-1", || {
-                KeyBinding::new("ctrl-1", FitPage, Some("Swiftleaf"))
+                KeyBinding::new("ctrl-1", FitPage, Some("Foliagx"))
             }),
             builtin("cmd-1", || {
-                KeyBinding::new("cmd-1", FitPage, Some("Swiftleaf"))
+                KeyBinding::new("cmd-1", FitPage, Some("Foliagx"))
             }),
             builtin("ctrl-2", || {
-                KeyBinding::new("ctrl-2", FitWidth, Some("Swiftleaf"))
+                KeyBinding::new("ctrl-2", FitWidth, Some("Foliagx"))
             }),
             builtin("cmd-2", || {
-                KeyBinding::new("cmd-2", FitWidth, Some("Swiftleaf"))
+                KeyBinding::new("cmd-2", FitWidth, Some("Foliagx"))
             }),
             builtin("alt-pageup", || {
-                KeyBinding::new("alt-pageup", PreviousPage, Some("Swiftleaf"))
+                KeyBinding::new("alt-pageup", PreviousPage, Some("Foliagx"))
             }),
             builtin("alt-pagedown", || {
-                KeyBinding::new("alt-pagedown", NextPage, Some("Swiftleaf"))
+                KeyBinding::new("alt-pagedown", NextPage, Some("Foliagx"))
             }),
             builtin("cmd-pageup", || {
-                KeyBinding::new("cmd-pageup", PreviousPage, Some("Swiftleaf"))
+                KeyBinding::new("cmd-pageup", PreviousPage, Some("Foliagx"))
             }),
             builtin("cmd-pagedown", || {
-                KeyBinding::new("cmd-pagedown", NextPage, Some("Swiftleaf"))
+                KeyBinding::new("cmd-pagedown", NextPage, Some("Foliagx"))
             }),
             builtin("alt-home", || {
-                KeyBinding::new("alt-home", FirstPage, Some("Swiftleaf"))
+                KeyBinding::new("alt-home", FirstPage, Some("Foliagx"))
             }),
             builtin("alt-end", || {
-                KeyBinding::new("alt-end", LastPage, Some("Swiftleaf"))
+                KeyBinding::new("alt-end", LastPage, Some("Foliagx"))
             }),
             builtin("cmd-home", || {
-                KeyBinding::new("cmd-home", FirstPage, Some("Swiftleaf"))
+                KeyBinding::new("cmd-home", FirstPage, Some("Foliagx"))
             }),
             builtin("cmd-end", || {
-                KeyBinding::new("cmd-end", LastPage, Some("Swiftleaf"))
+                KeyBinding::new("cmd-end", LastPage, Some("Foliagx"))
             }),
             builtin("ctrl-g", || {
-                KeyBinding::new("ctrl-g", GotoPage, Some("Swiftleaf"))
+                KeyBinding::new("ctrl-g", GotoPage, Some("Foliagx"))
             }),
             builtin("cmd-g", || {
-                KeyBinding::new("cmd-g", GotoPage, Some("Swiftleaf"))
+                KeyBinding::new("cmd-g", GotoPage, Some("Foliagx"))
             }),
             builtin("copy-page", || {
-                KeyBinding::new("ctrl-c", CopyPageText, Some("Swiftleaf"))
+                KeyBinding::new("ctrl-c", CopyPageText, Some("Foliagx"))
             }),
             builtin("copy-page-cmd", || {
-                KeyBinding::new("cmd-c", CopyPageText, Some("Swiftleaf"))
+                KeyBinding::new("cmd-c", CopyPageText, Some("Foliagx"))
             }),
             builtin("ctrl-alt-c", || {
-                KeyBinding::new("ctrl-alt-c", CopyPageText, Some("Swiftleaf"))
+                KeyBinding::new("ctrl-alt-c", CopyPageText, Some("Foliagx"))
             }),
             builtin("cmd-alt-c", || {
-                KeyBinding::new("cmd-alt-c", CopyPageText, Some("Swiftleaf"))
+                KeyBinding::new("cmd-alt-c", CopyPageText, Some("Foliagx"))
             }),
             builtin("ctrl-shift-z", || {
-                KeyBinding::new("ctrl-shift-z", RedoAnnotation, Some("Swiftleaf"))
+                KeyBinding::new("ctrl-shift-z", RedoAnnotation, Some("Foliagx"))
             }),
             builtin("cmd-shift-z", || {
-                KeyBinding::new("cmd-shift-z", RedoAnnotation, Some("Swiftleaf"))
+                KeyBinding::new("cmd-shift-z", RedoAnnotation, Some("Foliagx"))
             }),
             builtin("ctrl-z", || {
-                KeyBinding::new("ctrl-z", UndoAnnotation, Some("Swiftleaf"))
+                KeyBinding::new("ctrl-z", UndoAnnotation, Some("Foliagx"))
             }),
             builtin("cmd-z", || {
-                KeyBinding::new("cmd-z", UndoAnnotation, Some("Swiftleaf"))
+                KeyBinding::new("cmd-z", UndoAnnotation, Some("Foliagx"))
             }),
             builtin("ctrl-y", || {
-                KeyBinding::new("ctrl-y", RedoAnnotation, Some("Swiftleaf"))
+                KeyBinding::new("ctrl-y", RedoAnnotation, Some("Foliagx"))
             }),
             builtin("cmd-y", || {
-                KeyBinding::new("cmd-y", RedoAnnotation, Some("Swiftleaf"))
+                KeyBinding::new("cmd-y", RedoAnnotation, Some("Foliagx"))
             }),
             builtin("ctrl-s", || {
-                KeyBinding::new("ctrl-s", SaveDocument, Some("Swiftleaf"))
+                KeyBinding::new("ctrl-s", SaveDocument, Some("Foliagx"))
             }),
             builtin("cmd-s", || {
-                KeyBinding::new("cmd-s", SaveDocument, Some("Swiftleaf"))
+                KeyBinding::new("cmd-s", SaveDocument, Some("Foliagx"))
             }),
             builtin("ctrl-shift-s", || {
-                KeyBinding::new("ctrl-shift-s", SaveDocumentAs, Some("Swiftleaf"))
+                KeyBinding::new("ctrl-shift-s", SaveDocumentAs, Some("Foliagx"))
             }),
             builtin("cmd-shift-s", || {
-                KeyBinding::new("cmd-shift-s", SaveDocumentAs, Some("Swiftleaf"))
+                KeyBinding::new("cmd-shift-s", SaveDocumentAs, Some("Foliagx"))
             }),
             builtin("ctrl-alt-d", || {
-                KeyBinding::new("ctrl-alt-d", ToggleTheme, Some("Swiftleaf"))
+                KeyBinding::new("ctrl-alt-d", ToggleTheme, Some("Foliagx"))
             }),
             builtin("cmd-alt-d", || {
-                KeyBinding::new("cmd-alt-d", ToggleTheme, Some("Swiftleaf"))
+                KeyBinding::new("cmd-alt-d", ToggleTheme, Some("Foliagx"))
             }),
             builtin("escape", || {
-                KeyBinding::new("escape", CancelAnnotation, Some("Swiftleaf"))
+                KeyBinding::new("escape", CancelAnnotation, Some("Foliagx"))
             }),
             builtin("enter", || {
-                KeyBinding::new("enter", ConfirmAnnotationText, Some("Swiftleaf"))
+                KeyBinding::new("enter", ConfirmAnnotationText, Some("Foliagx"))
             }),
             builtin("delete", || {
-                KeyBinding::new("delete", DeleteAnnotation, Some("Swiftleaf"))
+                KeyBinding::new("delete", DeleteAnnotation, Some("Foliagx"))
             }),
-            builtin("n", || KeyBinding::new("n", NextPage, Some("Swiftleaf"))),
+            builtin("n", || KeyBinding::new("n", NextPage, Some("Foliagx"))),
             builtin("p", || {
-                KeyBinding::new("p", PreviousPage, Some("Swiftleaf"))
+                KeyBinding::new("p", PreviousPage, Some("Foliagx"))
             }),
-            builtin("g", || KeyBinding::new("g", FirstPage, Some("Swiftleaf"))),
+            builtin("g", || KeyBinding::new("g", FirstPage, Some("Foliagx"))),
             builtin("shift-g", || {
-                KeyBinding::new("shift-g", LastPage, Some("Swiftleaf"))
+                KeyBinding::new("shift-g", LastPage, Some("Foliagx"))
             }),
-            builtin("v", || KeyBinding::new("v", TextTool, Some("Swiftleaf"))),
-            builtin("h", || KeyBinding::new("h", HandTool, Some("Swiftleaf"))),
+            builtin("v", || KeyBinding::new("v", TextTool, Some("Foliagx"))),
+            builtin("h", || KeyBinding::new("h", HandTool, Some("Foliagx"))),
             builtin("enter", || {
                 KeyBinding::new("enter", ConfirmSearch, Some("SearchField"))
             }),
@@ -283,74 +283,74 @@ impl CommandStore {
                 KeyBinding::new("escape", CloseSettings, Some("Settings"))
             }),
             builtin("ctrl-shift-t", || {
-                KeyBinding::new("ctrl-shift-t", ToggleToolbar, Some("Swiftleaf"))
+                KeyBinding::new("ctrl-shift-t", ToggleToolbar, Some("Foliagx"))
             }),
             builtin("cmd-shift-t", || {
-                KeyBinding::new("cmd-shift-t", ToggleToolbar, Some("Swiftleaf"))
+                KeyBinding::new("cmd-shift-t", ToggleToolbar, Some("Foliagx"))
             }),
             builtin("ctrl-i", || {
-                KeyBinding::new("ctrl-i", ToggleInfo, Some("Swiftleaf"))
+                KeyBinding::new("ctrl-i", ToggleInfo, Some("Foliagx"))
             }),
             builtin("cmd-i", || {
-                KeyBinding::new("cmd-i", ToggleInfo, Some("Swiftleaf"))
+                KeyBinding::new("cmd-i", ToggleInfo, Some("Foliagx"))
             }),
             builtin("ctrl-,", || {
-                KeyBinding::new("ctrl-,", ToggleSettings, Some("Swiftleaf"))
+                KeyBinding::new("ctrl-,", ToggleSettings, Some("Foliagx"))
             }),
             builtin("cmd-,", || {
-                KeyBinding::new("cmd-,", ToggleSettings, Some("Swiftleaf"))
+                KeyBinding::new("cmd-,", ToggleSettings, Some("Foliagx"))
             }),
             builtin("ctrl-p", || {
-                KeyBinding::new("ctrl-p", Print, Some("Swiftleaf"))
+                KeyBinding::new("ctrl-p", Print, Some("Foliagx"))
             }),
             builtin("cmd-p", || {
-                KeyBinding::new("cmd-p", Print, Some("Swiftleaf"))
+                KeyBinding::new("cmd-p", Print, Some("Foliagx"))
             }),
             builtin("ctrl-shift-e", || {
-                KeyBinding::new("ctrl-shift-e", ExportPage, Some("Swiftleaf"))
+                KeyBinding::new("ctrl-shift-e", ExportPage, Some("Foliagx"))
             }),
             builtin("cmd-shift-e", || {
-                KeyBinding::new("cmd-shift-e", ExportPage, Some("Swiftleaf"))
+                KeyBinding::new("cmd-shift-e", ExportPage, Some("Foliagx"))
             }),
             builtin("ctrl-r", || {
-                KeyBinding::new("ctrl-r", Rotate, Some("Swiftleaf"))
+                KeyBinding::new("ctrl-r", Rotate, Some("Foliagx"))
             }),
             builtin("cmd-r", || {
-                KeyBinding::new("cmd-r", Rotate, Some("Swiftleaf"))
+                KeyBinding::new("cmd-r", Rotate, Some("Foliagx"))
             }),
             builtin("ctrl-alt-m", || {
-                KeyBinding::new("ctrl-alt-m", ToggleMode, Some("Swiftleaf"))
+                KeyBinding::new("ctrl-alt-m", ToggleMode, Some("Foliagx"))
             }),
             builtin("cmd-alt-m", || {
-                KeyBinding::new("cmd-alt-m", ToggleMode, Some("Swiftleaf"))
+                KeyBinding::new("cmd-alt-m", ToggleMode, Some("Foliagx"))
             }),
             builtin("ctrl-b", || {
-                KeyBinding::new("ctrl-b", ToggleSidebar, Some("Swiftleaf"))
+                KeyBinding::new("ctrl-b", ToggleSidebar, Some("Foliagx"))
             }),
             builtin("cmd-b", || {
-                KeyBinding::new("cmd-b", ToggleSidebar, Some("Swiftleaf"))
+                KeyBinding::new("cmd-b", ToggleSidebar, Some("Foliagx"))
             }),
             builtin("ctrl-shift-f", || {
-                KeyBinding::new("ctrl-shift-f", ToggleSearch, Some("Swiftleaf"))
+                KeyBinding::new("ctrl-shift-f", ToggleSearch, Some("Foliagx"))
             }),
             builtin("cmd-shift-f", || {
-                KeyBinding::new("cmd-shift-f", ToggleSearch, Some("Swiftleaf"))
+                KeyBinding::new("cmd-shift-f", ToggleSearch, Some("Foliagx"))
             }),
             builtin("ctrl-alt-v", || {
-                KeyBinding::new("ctrl-alt-v", ToggleVibrancy, Some("Swiftleaf"))
+                KeyBinding::new("ctrl-alt-v", ToggleVibrancy, Some("Foliagx"))
             }),
             builtin("cmd-alt-v", || {
-                KeyBinding::new("cmd-alt-v", ToggleVibrancy, Some("Swiftleaf"))
+                KeyBinding::new("cmd-alt-v", ToggleVibrancy, Some("Foliagx"))
             }),
-            builtin("f3", || KeyBinding::new("f3", NextHit, Some("Swiftleaf"))),
+            builtin("f3", || KeyBinding::new("f3", NextHit, Some("Foliagx"))),
             builtin("shift-f3", || {
-                KeyBinding::new("shift-f3", PreviousHit, Some("Swiftleaf"))
+                KeyBinding::new("shift-f3", PreviousHit, Some("Foliagx"))
             }),
             builtin("ctrl-shift-=", || {
-                KeyBinding::new("ctrl-shift-=", ZoomIn, Some("Swiftleaf"))
+                KeyBinding::new("ctrl-shift-=", ZoomIn, Some("Foliagx"))
             }),
             builtin("cmd-shift-=", || {
-                KeyBinding::new("cmd-shift-=", ZoomIn, Some("Swiftleaf"))
+                KeyBinding::new("cmd-shift-=", ZoomIn, Some("Foliagx"))
             }),
             builtin("backspace", || {
                 KeyBinding::new("backspace", TextBackspace, Some("TextField"))
@@ -463,10 +463,10 @@ mod tests {
         assert_eq!(
             names,
             [
-                "swiftleaf::FitPage",
-                "swiftleaf::FitPage",
-                "swiftleaf::FitWidth",
-                "swiftleaf::FitWidth",
+                "Foliagx::FitPage",
+                "Foliagx::FitPage",
+                "Foliagx::FitWidth",
+                "Foliagx::FitWidth",
             ]
         );
     }

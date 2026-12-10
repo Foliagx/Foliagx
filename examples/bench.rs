@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 use std::time::Instant;
 
-use swiftleaf::pdf::PdfDocument;
+use foliagx::pdf::PdfDocument;
 
 struct Config {
     path: PathBuf,
@@ -24,7 +24,7 @@ impl Config {
             pages: vec![0],
             scale: 96.0 / 72.0,
             query: "the".to_string(),
-            label: "swiftleaf".to_string(),
+            label: "Foliagx".to_string(),
             scroll_pages: 0,
             json: false,
         };

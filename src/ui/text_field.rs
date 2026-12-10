@@ -408,7 +408,7 @@ impl Render for TextField {
         let after: SharedString = self.text[end_byte..].to_owned().into();
 
         let mut field = div()
-            .id("swiftleaf-text-field")
+            .id("Foliagx-text-field")
             .key_context("TextField")
             .track_focus(&self.focus)
             .on_action(cx.listener(Self::backspace))

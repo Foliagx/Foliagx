@@ -159,7 +159,7 @@ mod tests {
 
     #[test]
     fn discovers_graph_and_cycles() {
-        let root = std::env::temp_dir().join(format!("swiftleaf-tex-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("Foliagx-tex-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
         std::fs::write(root.join("main.tex"), "\\input{one}\n\\input{missing}").unwrap();

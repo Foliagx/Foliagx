@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use gpui::{Context, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Point, Window};
-use swiftleaf::pdf::{
+use foliagx::pdf::{
     annotations::{Annotation, AnnotationKind, PdfRect},
     save,
 };

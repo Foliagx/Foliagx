@@ -1,5 +1,5 @@
 [package]
-name = "swiftleaf"
+name = "foliagx"
 version = "0.1.0"
 edition = "2024"
 license = "Apache-2.0"
@@ -60,9 +60,9 @@ depends = "$auto"
 section = "utils"
 priority = "optional"
 assets = [
-  ["target/release/swiftleaf", "usr/bin/swiftleaf", "755"],
-  ["assets/icon.svg", "usr/share/icons/hicolor/scalable/apps/swiftleaf.svg", "644"],
-  ["resources/linux/swiftleaf.desktop", "usr/share/applications/swiftleaf.desktop", "644"],
+  ["target/release/foliagx", "usr/bin/foliagx", "755"],
+  ["assets/icon.svg", "usr/share/icons/hicolor/scalable/apps/foliagx.svg", "644"],
+  ["resources/linux/foliagx.desktop", "usr/share/applications/foliagx.desktop", "644"],
 ]
 
 [lints.rust]

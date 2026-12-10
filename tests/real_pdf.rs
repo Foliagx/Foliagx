@@ -1,15 +1,15 @@
 use std::path::{Path, PathBuf};
 
-use swiftleaf::pdf::{OpenError, PdfDocument};
+use foliagx::pdf::{OpenError, PdfDocument};
 
 fn sample_path() -> Option<PathBuf> {
-    std::env::var_os("SWIFTLEAF_TEST_PDF").map(PathBuf::from)
+    std::env::var_os("Foliagx_TEST_PDF").map(PathBuf::from)
 }
 
 #[test]
 fn opens_and_renders_sample() {
     let Some(path) = sample_path() else {
-        eprintln!("set SWIFTLEAF_TEST_PDF to run the real-file smoke test");
+        eprintln!("set Foliagx_TEST_PDF to run the real-file smoke test");
         return;
     };
     let document = PdfDocument::open(&path, None).expect("sample PDF should open");
@@ -26,11 +26,11 @@ fn opens_and_renders_sample() {
 
 #[test]
 fn encrypted_samples_report_password_or_decryption_error() {
-    let Some(directory) = std::env::var_os("SWIFTLEAF_TEST_PDF_DIR") else {
-        eprintln!("set SWIFTLEAF_TEST_PDF_DIR to scan for encrypted samples");
+    let Some(directory) = std::env::var_os("Foliagx_TEST_PDF_DIR") else {
+        eprintln!("set Foliagx_TEST_PDF_DIR to scan for encrypted samples");
         return;
     };
-    let password = std::env::var("SWIFTLEAF_TEST_PASSWORD").ok();
+    let password = std::env::var("Foliagx_TEST_PASSWORD").ok();
     let mut checked = 0;
     let mut files: Vec<PathBuf> = std::fs::read_dir(Path::new(&directory))
         .expect("test directory should be readable")

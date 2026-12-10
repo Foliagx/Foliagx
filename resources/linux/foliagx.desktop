@@ -1,9 +1,9 @@
 [Desktop Entry]
 Type=Application
-Name=Swiftleaf
+Name=Foliagx
 Comment=Native PDF reader
-Exec=swiftleaf %f
-Icon=swiftleaf
+Exec=foliagx %f
+Icon=foliagx
 Terminal=false
 Categories=Office;Viewer;
 MimeType=application/pdf;

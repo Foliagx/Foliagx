@@ -1,6 +1,6 @@
 use std::time::Instant;
 
-use swiftleaf::pdf::PdfDocument;
+use foliagx::pdf::PdfDocument;
 
 #[test]
 #[ignore]

@@ -1,9 +1,9 @@
-!define APP_NAME "Swiftleaf"
+!define APP_NAME "Foliagx"
 !define APP_VERSION "0.1.0"
-!define APP_EXE "swiftleaf.exe"
+!define APP_EXE "foliagx.exe"
 
 Name "${APP_NAME}"
-OutFile "swiftleaf-${APP_VERSION}-x64-setup.exe"
+OutFile "foliagx-${APP_VERSION}-x64-setup.exe"
 InstallDir "$LOCALAPPDATA\Programs\${APP_NAME}"
 RequestExecutionLevel user
 SetCompressor /SOLID lzma

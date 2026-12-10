@@ -1,7 +1,7 @@
 use gpui::{
     AnyElement, IntoElement, ParentElement, PathBuilder, Styled, canvas, div, point, px, rgb, rgba,
 };
-use swiftleaf::pdf::{
+use foliagx::pdf::{
     PageGeometry,
     annotations::{Annotation, AnnotationKind, PageSpace, PdfRect},
 };

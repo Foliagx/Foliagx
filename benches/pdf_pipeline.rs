@@ -2,7 +2,7 @@ use std::hint::black_box;
 use std::path::PathBuf;
 
 use criterion::{Criterion, criterion_group, criterion_main};
-use swiftleaf::pdf::PdfDocument;
+use foliagx::pdf::PdfDocument;
 
 fn fixture(pages: usize) -> Vec<u8> {
     let font_index = 3 + pages * 2;
@@ -65,7 +65,7 @@ fn fixture(pages: usize) -> Vec<u8> {
 }
 
 fn fixture_path() -> PathBuf {
-    let path = std::env::temp_dir().join("swiftleaf_bench_fixture.pdf");
+    let path = std::env::temp_dir().join("Foliagx_bench_fixture.pdf");
     std::fs::write(&path, fixture(32)).expect("write benchmark fixture");
     path
 }

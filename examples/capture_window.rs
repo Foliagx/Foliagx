@@ -15,7 +15,7 @@ unsafe extern "system" fn find_window(hwnd: HWND, lparam: LPARAM) -> i32 {
     let length = unsafe { GetWindowTextW(hwnd, title.as_mut_ptr(), title.len() as i32) };
     if length > 0 && unsafe { IsWindowVisible(hwnd) } != 0 {
         let text = String::from_utf16_lossy(&title[..length as usize]);
-        if text.contains("Swiftleaf") {
+        if text.contains("Foliagx") {
             // The callback parameter carries a pointer to the caller's HWND slot;
             // EnumWindows invokes this synchronously on the same thread.
             unsafe { *(lparam as *mut HWND) = hwnd };
@@ -35,7 +35,7 @@ fn main() {
     unsafe {
         EnumWindows(Some(find_window), &mut hwnd as *mut HWND as LPARAM);
     }
-    assert!(!hwnd.is_null(), "no visible Swiftleaf window found");
+    assert!(!hwnd.is_null(), "no visible Foliagx window found");
 
     let mut rect = RECT::default();
     unsafe {

@@ -1,7 +1,7 @@
 use gpui::actions;
 
 actions!(
-    swiftleaf,
+    Foliagx,
     [
         Open,
         Search,

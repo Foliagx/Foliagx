@@ -42,12 +42,12 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_else(|| "document.pdf".into());
-    let backup = path.with_file_name(format!("{file_name}.swiftleaf.bak"));
+    let backup = path.with_file_name(format!("{file_name}.Foliagx.bak"));
     if path.exists() {
         std::fs::copy(path, &backup)
             .map_err(|err| format!("could not back up {}: {err}", path.display()))?;
     }
-    let temp = path.with_file_name(format!("{file_name}.swiftleaf.tmp"));
+    let temp = path.with_file_name(format!("{file_name}.Foliagx.tmp"));
     std::fs::write(&temp, bytes)
         .map_err(|err| format!("could not write {}: {err}", temp.display()))?;
     std::fs::rename(&temp, path).map_err(|err| {
@@ -84,7 +84,7 @@ fn add_annotation(doc: &mut Document, annotation: &Annotation, space: PageSpace)
     dict.set(
         "NM",
         Object::String(
-            format!("swiftleaf-{}", annotation.id).into_bytes(),
+            format!("Foliagx-{}", annotation.id).into_bytes(),
             StringFormat::Literal,
         ),
     );

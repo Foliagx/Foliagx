@@ -271,7 +271,7 @@ mod tests {
 
     #[test]
     fn load_directory_reports_bad_manifest() {
-        let root = std::env::temp_dir().join(format!("swiftleaf-plugins-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("Foliagx-plugins-{}", std::process::id()));
         let good = root.join("good");
         let bad = root.join("bad");
         let _ = std::fs::remove_dir_all(&root);

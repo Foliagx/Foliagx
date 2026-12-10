@@ -15,7 +15,7 @@ pub fn config_dir() -> PathBuf {
             .map(PathBuf::from)
             .or_else(|| std::env::var_os("HOME").map(|p| PathBuf::from(p).join(".config")))
     };
-    let dir = base.unwrap_or_else(std::env::temp_dir).join("swiftleaf");
+    let dir = base.unwrap_or_else(std::env::temp_dir).join("Foliagx");
     let _ = fs::create_dir_all(&dir);
     dir
 }

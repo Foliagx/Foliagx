@@ -5,8 +5,8 @@ import { fileURLToPath } from "node:url";
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const source = path.join(root, "docs", "benchmark-results.csv");
 const outDir = path.join(root, "docs");
-const engines = ["Swiftleaf", "pdf.js"];
-const colors = { Swiftleaf: "#3b6ea5", "pdf.js": "#c4703a" };
+const engines = ["Foliagx", "pdf.js"];
+const colors = { Foliagx: "#3b6ea5", "pdf.js": "#c4703a" };
 const docLabels = { BoostedTree: "BoostedTree", Bishop: "Bishop", MongoDB: "MongoDB" };
 
 function load() {
