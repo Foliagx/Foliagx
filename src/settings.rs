@@ -52,7 +52,7 @@ impl Default for Settings {
         Self {
             theme: "dark".to_string(),
             vibrancy: "blurred".to_string(),
-            vibrancy_opacity: 1.0,
+            vibrancy_opacity: MIN_VIBRANCY_OPACITY,
             appearance: None,
             font_family: FONT_SYSTEM.to_string(),
             font_size: 16.0,
@@ -157,6 +157,7 @@ mod tests {
         assert!(settings.animations);
         assert!(settings.show_toolbar);
         assert_eq!(settings.vibrancy, "blurred");
+        assert_eq!(settings.vibrancy_opacity(), MIN_VIBRANCY_OPACITY);
     }
 
     #[test]
