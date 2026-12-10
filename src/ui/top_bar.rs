@@ -80,13 +80,6 @@ impl Root {
             MenuEntry::Separator,
             MenuEntry::Section("Tools"),
             MenuEntry::item(
-                "text-tool",
-                "Text Selection",
-                Some("V"),
-                has_doc,
-                self.cursor_tool == CursorTool::Text,
-            ),
-            MenuEntry::item(
                 "hand-tool",
                 "Hand Tool",
                 Some("H"),
@@ -178,15 +171,13 @@ impl Root {
         let entry = div()
             .id("appearance-percent")
             .w(px(52.0))
-            .h(px(20.0))
+            .h(px(24.0))
             .px(px(4.0))
             .flex()
             .items_center()
             .occlude()
-            .rounded(px(5.0))
-            .bg(palette.surface)
-            .border_1()
-            .border_color(palette.border)
+            .rounded(px(6.0))
+            .hover(move |style| style.bg(palette.hover_overlay))
             .text_xs()
             .font_features(tabular())
             .child(self.appearance_field.clone());
@@ -318,7 +309,7 @@ impl Root {
             .as_ref()
             .and_then(|path| path.file_name())
             .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_else(|| "Swiftleaf".to_string());
+            .unwrap_or_else(|| "Foliagx".to_string());
         let bar = div()
             .id("floating-toolbar")
             .h(px(48.0))
@@ -327,8 +318,6 @@ impl Root {
             .items_center()
             .gap(px(4.0))
             .px(px(12.0))
-            .border_b_1()
-            .border_color(palette.border)
             .window_control_area(WindowControlArea::Drag)
             .on_mouse_down(MouseButton::Left, |event, window, cx| {
                 if event.click_count == 2 {
@@ -508,16 +497,6 @@ impl Root {
             ))
             .child(icon_button(
                 weak.clone(),
-                "text-tool",
-                "icons/text-select.svg",
-                self.cursor_tool == CursorTool::Text,
-                !has_doc,
-                palette,
-                "Text Selection · V",
-                |root, window, cx| root.text_tool(&TextTool, window, cx),
-            ))
-            .child(icon_button(
-                weak.clone(),
                 "hand-tool",
                 "icons/hand.svg",
                 self.cursor_tool == CursorTool::Hand,
@@ -537,25 +516,7 @@ impl Root {
                 .child(file_name)
                 .into_any_element()
         } else {
-            div()
-                .flex()
-                .items_center()
-                .gap(px(6.0))
-                .child(
-                    svg()
-                        .path("icons/leaf.svg")
-                        .w(px(15.0))
-                        .h(px(15.0))
-                        .text_color(palette.muted),
-                )
-                .child(
-                    div()
-                        .text_sm()
-                        .font_weight(gpui::FontWeight::MEDIUM)
-                        .text_color(palette.muted)
-                        .child("Swiftleaf"),
-                )
-                .into_any_element()
+            div().into_any_element()
         };
 
         let zoom_label: gpui::AnyElement = if has_doc {
@@ -735,8 +696,6 @@ impl Root {
             .flex()
             .items_center()
             .px(px(12.0))
-            .border_b_1()
-            .border_color(palette.border)
             .window_control_area(WindowControlArea::Drag)
             .on_mouse_down(MouseButton::Left, |event, window, cx| {
                 if event.click_count == 2 {

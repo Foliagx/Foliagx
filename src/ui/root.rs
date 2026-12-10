@@ -17,7 +17,7 @@ use foliagx::pdf::annotations::PdfRect;
 use foliagx::pdf::{PdfDocument, SearchHit};
 
 use crate::{
-    recent::{RecentFiles, config_dir},
+    recent::RecentFiles,
     settings::Settings,
     theme::{Palette, Theme, Vibrancy},
 };
@@ -30,7 +30,6 @@ use super::{
     info::{InfoData, InfoFields, panel as info_panel},
     page_cache::{PageCache, RenderEpoch, filter_key, font_key},
     page_view::{PageViewData, render_page_item},
-    plugin::PluginStore,
     progress::TrackBounds,
     settings::{keybinding_rows, panel_registry},
     sidebar::{SidebarData, SidebarTab, current_outline_key, render_sidebar},
@@ -123,6 +122,8 @@ pub struct Root {
     pub(crate) open_menu: Option<&'static str>,
     pub(crate) pending_background_apply: bool,
     pub(crate) last_settings_json: String,
+    /// Last title pushed to the native window (taskbar, Alt-Tab, hover).
+    pub(crate) last_window_title: String,
     pub(crate) page_editing: bool,
     pub(crate) theme: Theme,
     /// Continuous light-to-dark position (0.0-1.0) driving the top-bar
@@ -148,7 +149,11 @@ pub struct Root {
     pub(crate) open_epoch: u64,
     /// Bumped whenever a new document is installed; in-flight renders that
     /// captured an older epoch are discarded instead of polluting the cache.
-    pub(crate) render_epoch: RenderEpoch,    /// Bumped on every search edit; the debounced background search only
+    pub(crate) render_epoch: RenderEpoch,
+    /// Welcome-screen ASCII logo hover state and animation generation.
+    pub(crate) logo_hover: bool,
+    pub(crate) logo_epoch: u64,
+    /// Bumped on every search edit; the debounced background search only
     /// applies its results if the epoch is still current.
     pub(crate) search_epoch: u64,
     /// True while a document is being parsed in the background; shows the
@@ -190,6 +195,8 @@ pub struct Root {
     pub(crate) scrollbar_hover: Option<f32>,
     /// Active info-panel edge resize: (pointer x at drag start, width then).
     pub(crate) info_drag: Option<(f32, f32)>,
+    /// Active thumbnail sidebar edge resize: (pointer x at drag start, width then).
+    pub(crate) thumbnail_width_drag: Option<(f32, f32)>,
     /// Overlay stays mounted for its exit animation after the close action.
     pub(crate) settings_closing: bool,
     pub(crate) json_closing: bool,
@@ -257,16 +264,7 @@ impl Root {
         });
         let info_fields = InfoFields::new(cx, palette, weak.clone());
         let commands = CommandStore::with_builtins();
-        let plugins = PluginStore::load_directory(&config_dir().join("plugins"));
-        let mut plugin_names: Vec<String> = Vec::with_capacity(plugins.len());
-        plugin_names.extend(
-            plugins
-                .plugins()
-                .iter()
-                .map(|plugin| format!("{} {}", plugin.name, plugin.version)),
-        );
-        let plugin_errors: Vec<String> = plugins.errors().iter().map(ToString::to_string).collect();
-        let mut panels = panel_registry(plugin_names, plugin_errors);
+        let mut panels = panel_registry();
         panels.register(Box::new(super::settings::KeybindingsSection {
             rows: keybinding_rows(&commands),
         }));
@@ -341,6 +339,7 @@ impl Root {
 
             pending_background_apply: false,
             last_settings_json: String::new(),
+            last_window_title: String::new(),
             page_editing: false,
             theme,
             appearance,
@@ -359,8 +358,10 @@ impl Root {
             prefetch_epoch: 0,
             render_notify_epoch: 0,
             open_epoch: 0,
-            search_epoch: 0,
             render_epoch: RenderEpoch::default(),
+            logo_hover: false,
+            logo_epoch: 0,
+            search_epoch: 0,
             opening: false,
             open_progress: 0,
             open_progress_from: 0,
@@ -393,6 +394,7 @@ impl Root {
             scrollbar_drag: false,
             scrollbar_hover: None,
             info_drag: None,
+            thumbnail_width_drag: None,
             settings_closing: false,
             json_closing: false,
             thumb_track_bounds: Rc::new(RefCell::new(None)),
@@ -617,6 +619,16 @@ pub(crate) fn tabular() -> FontFeatures {
 impl Render for Root {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl gpui::IntoElement {
         window.set_rem_size(px(self.settings.font_size()));
+        let title = self
+            .path
+            .as_ref()
+            .and_then(|path| path.file_name())
+            .map(|name| format!("Foliagx — {}", name.to_string_lossy()))
+            .unwrap_or_else(|| "Foliagx".to_string());
+        if title != self.last_window_title {
+            window.set_window_title(&title);
+            self.last_window_title = title;
+        }
         if self.pending_background_apply {
             window.set_background_appearance(self.vibrancy.into());
             crate::apply_window_frame(window, self.vibrancy);
@@ -646,7 +658,7 @@ impl Render for Root {
         self.sync_exit(Exit::Annotation, annotation_visible, cx);
 
         let mut root_element = div()
-            .key_context("Swiftleaf")
+            .key_context("Foliagx")
             .track_focus(&self.focus)
             .relative()
             .size_full()
@@ -703,6 +715,8 @@ impl Render for Root {
                     root.scrollbar_drag_move(event, cx);
                 } else if root.info_drag.is_some() {
                     root.info_drag_move(event.position.x, cx);
+                } else if root.thumbnail_width_drag.is_some() {
+                    root.thumbnail_width_drag_move(event.position.x, cx);
                 }
             }))
             .on_mouse_up(
@@ -712,6 +726,7 @@ impl Render for Root {
                     root.slider_drag_end(cx);
                     root.scrollbar_drag_end(cx);
                     root.info_drag_end(cx);
+                    root.thumbnail_width_drag_end(cx);
                 }),
             )
             .on_mouse_up_out(
@@ -721,6 +736,7 @@ impl Render for Root {
                     root.slider_drag_end(cx);
                     root.scrollbar_drag_end(cx);
                     root.info_drag_end(cx);
+                    root.thumbnail_width_drag_end(cx);
                 }),
             )
             .on_mouse_down(
@@ -794,11 +810,7 @@ impl Render for Root {
             let item_height = view.item_height;
             let canvas_view = view.clone();
             let cursor = if self.cursor_tool == CursorTool::Hand {
-                if self.hand_drag.is_some() {
-                    CursorStyle::ClosedHand
-                } else {
-                    CursorStyle::OpenHand
-                }
+                CursorStyle::PointingHand
             } else {
                 CursorStyle::IBeam
             };
@@ -1050,6 +1062,8 @@ impl Render for Root {
                                         root.scrollbar_drag_move(event, cx);
                                     } else if root.info_drag.is_some() {
                                         root.info_drag_move(event.position.x, cx);
+                                    } else if root.thumbnail_width_drag.is_some() {
+                                        root.thumbnail_width_drag_move(event.position.x, cx);
                                     }
                                 });
                             }
@@ -1063,6 +1077,7 @@ impl Render for Root {
                                     root.slider_drag_end(cx);
                                     root.scrollbar_drag_end(cx);
                                     root.info_drag_end(cx);
+                                    root.thumbnail_width_drag_end(cx);
                                 });
                             }
                         }

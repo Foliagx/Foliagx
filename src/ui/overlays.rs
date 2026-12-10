@@ -75,6 +75,52 @@ impl Root {
         }
     }
 
+    /// Welcome-screen mark: an ASCII leaf that tears into layered slices
+    /// while hovered. Kept as characters instead of an SVG so it reads as a
+    /// terminal-native logo.
+    fn ascii_logo(&self, cx: &mut Context<Self>, palette: Palette) -> AnyElement {
+        let weak = cx.weak_entity();
+        let hovered = self.logo_hover;
+        let epoch = self.logo_epoch;
+        let animated = self.settings.animations && epoch > 0;
+        let closing = !hovered;
+
+        let body: AnyElement = if animated {
+            ascii_layers(palette, 0.0, false)
+                .into_any_element()
+                .with_animation(
+                    ("ascii-logo", epoch),
+                    Animation::new(Duration::from_millis(520)).with_easing(ease_out_quint()),
+                    move |_, delta| {
+                        let progress = if closing { 1.0 - delta } else { delta };
+                        ascii_layers(palette, progress, true).into_any_element()
+                    },
+                )
+                .into_any_element()
+        } else {
+            ascii_layers(palette, 0.0, false).into_any_element()
+        };
+
+        div()
+            .id("ascii-logo")
+            .relative()
+            .flex()
+            .justify_center()
+            .py(px(10.0))
+            .on_hover(move |hovered, _, cx| {
+                let hovered = *hovered;
+                let _ = weak.update(cx, |root, cx| {
+                    if root.logo_hover != hovered {
+                        root.logo_hover = hovered;
+                        root.logo_epoch = root.logo_epoch.wrapping_add(1);
+                        cx.notify();
+                    }
+                });
+            })
+            .child(body)
+            .into_any_element()
+    }
+
     pub(super) fn empty_state(&self, cx: &mut Context<Self>, palette: Palette) -> impl IntoElement {
         let weak = cx.weak_entity();
         let all_recent = self.recent.paths();
@@ -130,29 +176,8 @@ impl Root {
                     .flex()
                     .flex_col()
                     .items_center()
-                    .gap(px(16.0))
-                    .child(
-                        div()
-                            .w(px(64.0))
-                            .h(px(64.0))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(
-                                svg()
-                                    .path("icons/leaf.svg")
-                                    .w(px(56.0))
-                                    .h(px(56.0))
-                                    .text_color(palette.accent),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .text_2xl()
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .text_color(palette.text)
-                            .child("Swiftleaf"),
-                    )
+                    .gap(px(18.0))
+                    .child(self.ascii_logo(cx, palette))
                     .child(open),
             );
 
@@ -271,8 +296,13 @@ impl Root {
                                 .h(px(14.0))
                                 .text_color(palette.muted),
                         );
+                    if index == 0 {
+                        row = row.rounded_t(px(5.0));
+                    }
                     if index + 1 < count {
                         row = row.border_b_1().border_color(palette.border);
+                    } else {
+                        row = row.rounded_b(px(5.0));
                     }
                     list = list.child(row);
                 }
@@ -484,4 +514,63 @@ impl Root {
             modal.into_any_element()
         }
     }
+}
+
+/// 16-column leaf mark. Equal row widths keep the monospace backbone
+/// aligned without centring each line separately.
+const ASCII_LEAF: [&str; 10] = [
+    "       /\\       ",
+    "      /  \\      ",
+    "     / /\\ \\     ",
+    "    / /  \\ \\    ",
+    "   / / /\\ \\ \\   ",
+    "  / / /  \\ \\ \\  ",
+    " / / /    \\ \\ \\ ",
+    "/_/_/      \\_\\_\\",
+    "       ||       ",
+    "      _||_      ",
+];
+
+const ASCII_ROW_HEIGHT: f32 = 11.0;
+
+fn ascii_row(line: &'static str, color: gpui::Rgba) -> gpui::Div {
+    div()
+        .h(px(ASCII_ROW_HEIGHT))
+        .text_size(px(ASCII_ROW_HEIGHT))
+        .line_height(px(ASCII_ROW_HEIGHT))
+        .font_family("JetBrains Mono")
+        .whitespace_nowrap()
+        .text_color(color)
+        .child(line)
+}
+
+/// Two stacked copies of the mark: a muted copy behind gives the idle mark
+/// its depth, and both separate while the hover burst tears the rows apart.
+fn ascii_layers(palette: Palette, progress: f32, interactive: bool) -> impl IntoElement {
+    let burst = if interactive {
+        (std::f32::consts::PI * progress).sin().abs()
+    } else {
+        0.0
+    };
+    let depth = 2.0 + burst * 4.0;
+    let mut shadow = div()
+        .absolute()
+        .left(px(depth))
+        .top(px(depth))
+        .opacity(0.3 + burst * 0.35);
+    let mut front = div().flex().flex_col();
+    for (row, line) in ASCII_LEAF.iter().enumerate() {
+        shadow = shadow.child(ascii_row(line, palette.muted));
+        let shift = if burst > 0.001 {
+            let direction = if row.is_multiple_of(2) { -1.0 } else { 1.0 };
+            let wobble = ((row as f32 * 1.7) + progress * 9.0).sin() * 0.5 + 0.5;
+            direction * burst * (2.0 + wobble * 7.0)
+        } else {
+            0.0
+        };
+        let flash = interactive && burst > 0.55 && row % 3 == 0;
+        let color = if flash { palette.accent } else { palette.text };
+        front = front.child(ascii_row(line, color).ml(px(shift)));
+    }
+    div().relative().child(shadow).child(front)
 }
