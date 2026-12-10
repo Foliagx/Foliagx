@@ -70,7 +70,9 @@ jobs:
           cp resources/linux/foliagx.desktop AppDir/foliagx.desktop
           cp assets/icon.svg AppDir/usr/share/icons/hicolor/scalable/apps/foliagx.svg
           cp assets/icon.svg AppDir/foliagx.svg
+          convert -background none assets/icon.svg -resize 256x256 AppDir/foliagx.png
           ./linuxdeploy.AppImage --appdir AppDir --desktop-file AppDir/foliagx.desktop --icon-file AppDir/foliagx.svg --output appimage
+          mv Foliagx-x86_64.AppImage foliagx-x86_64.AppImage
       - uses: actions/upload-artifact@v4
         with:
           name: foliagx-linux
