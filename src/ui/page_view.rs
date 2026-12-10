@@ -7,8 +7,8 @@ use gpui::{
     AnyElement, App, InteractiveElement, IntoElement, ParentElement, SharedString, Styled,
     WeakEntity, Window, div, img, px,
 };
-use swiftleaf::pdf::annotations::{Annotation, PdfRect};
-use swiftleaf::pdf::{PdfDocument, SearchHit};
+use foliagx::pdf::annotations::{Annotation, PdfRect};
+use foliagx::pdf::{PdfDocument, SearchHit};
 
 use crate::theme::Palette;
 
@@ -31,6 +31,8 @@ pub struct PageViewData {
     pub rotation: usize,
     /// PDF content filter fraction (0 = original, 1000 = inverted).
     pub filter: u16,
+    /// Fallback font family identity, part of every render key.
+    pub font: u16,
     pub palette: Palette,
     pub item_height: f32,
     pub hits: Vec<SearchHit>,
@@ -68,9 +70,9 @@ pub fn render_page_item(
         return div().h(px(data.item_height)).w_full().into_any_element();
     };
 
-    let key = RenderKey::new(index, data.scale);
+    let key = RenderKey::new(index, data.scale).with_font(data.font);
     let image_key = ImageKey::new(key, data.rotation, data.filter);
-    let preview_key = RenderKey::new(index, PREVIEW_SCALE);
+    let preview_key = RenderKey::new(index, PREVIEW_SCALE).with_font(data.font);
     let preview_image_key = ImageKey::new(preview_key, data.rotation, data.filter);
     let mut cache = data.cache.lock().expect("page cache lock");
     let mut preview = false;
@@ -88,7 +90,7 @@ pub fn render_page_item(
         cache.insert_image(preview_image_key, image.clone());
         preview = true;
         Some(image)
-    } else if let Some(image) = cache.preview(index, data.rotation, data.filter) {
+    } else if let Some(image) = cache.preview(index, data.rotation, data.filter, data.font) {
         preview = true;
         Some(image)
     } else {
@@ -144,26 +146,39 @@ pub fn render_page_item(
     }
 
     let page_geometry = document.page(index);
-    let hits: Vec<(usize, (f32, f32, f32, f32))> = data
+    let page_space = page_geometry.space();
+    // Search hits arrive as top-left MediaBox rects. Route them through the
+    // same MediaBox -> CropBox -> intrinsic rotation -> user rotation ->
+    // render scale pipeline as text selection, so they stay glued to the
+    // words at any zoom, crop or rotation.
+    let hits: Vec<(usize, PdfRect)> = data
         .hits
         .iter()
         .enumerate()
         .filter(|(_, hit)| hit.page == index)
         .flat_map(|(hit_index, hit)| {
-            hit.rects
-                .iter()
-                .map(move |rect| (hit_index, rotated_rect(rect, page_geometry, data.rotation)))
+            hit.rects.iter().map(move |rect| {
+                let media = PdfRect::new(rect.0, rect.1, rect.2, rect.3);
+                let screen = screen_rect(
+                    page_space.from_media(media),
+                    page_space,
+                    data.rotation,
+                    page_geometry,
+                    data.scale,
+                );
+                (hit_index, screen)
+            })
         })
         .collect();
-    for (hit_index, (x, y, w, h)) in hits {
+    for (hit_index, rect) in hits {
         let active = data.active_hit == Some((index, hit_index));
         page = page.child(
             div()
                 .absolute()
-                .left(px(x))
-                .top(px(y))
-                .w(px(w))
-                .h(px(h))
+                .left(px(rect.x))
+                .top(px(rect.y))
+                .w(px(rect.w))
+                .h(px(rect.h))
                 .bg(if active {
                     data.palette.accent
                 } else {
@@ -181,7 +196,6 @@ pub fn render_page_item(
     // Text selection highlight: CropBox rects mapped through the same
     // pipeline as annotation overlays (intrinsic rotation + user rotation
     // + render scale), so highlights track the drawn page exactly.
-    let page_space = page_geometry.space();
     if let Some(rects) = data.selection_spans.get(&index) {
         for rect in rects {
             let screen = screen_rect(*rect, page_space, data.rotation, page_geometry, data.scale);
@@ -247,16 +261,43 @@ pub fn render_page_item(
     item.into_any_element()
 }
 
-pub fn rotated_rect(
-    rect: &(f32, f32, f32, f32),
-    page: &swiftleaf::pdf::PageGeometry,
-    rotation: usize,
-) -> (f32, f32, f32, f32) {
-    let (x, y, w, h) = *rect;
-    match rotation % 4 {
-        1 => (y, page.width - x - w, h, w),
-        2 => (page.width - x - w, page.height - y - h, w, h),
-        3 => (page.height - y - h, x, h, w),
-        _ => (x, y, w, h),
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use foliagx::pdf::PageGeometry;
+
+    fn geometry(rotate: u16) -> PageGeometry {
+        let media = PdfRect::new(0.0, 0.0, 600.0, 800.0);
+        let crop = PdfRect::new(20.0, 40.0, 560.0, 720.0);
+        PageGeometry {
+            index: 0,
+            width: crop.w,
+            height: crop.h,
+            media,
+            crop,
+            rotate,
+        }
+    }
+
+    fn hit_screen_rect(rect: PdfRect, page: &PageGeometry, rotation: usize, scale: f32) -> PdfRect {
+        let space = page.space();
+        screen_rect(space.from_media(rect), space, rotation, page, scale)
+    }
+
+    #[test]
+    fn search_hits_scale_with_the_render_scale() {
+        let page = geometry(0);
+        let rect = PdfRect::new(60.0, 100.0, 100.0, 16.0);
+        let screen = hit_screen_rect(rect, &page, 0, 2.0);
+        // CropBox origin (20, 40) is removed before scaling.
+        assert_eq!(screen, PdfRect::new(80.0, 120.0, 200.0, 32.0));
+    }
+
+    #[test]
+    fn search_hits_follow_intrinsic_rotation() {
+        let page = geometry(90);
+        let rect = PdfRect::new(60.0, 100.0, 100.0, 16.0);
+        let screen = hit_screen_rect(rect, &page, 0, 1.0);
+        assert_eq!(screen, PdfRect::new(644.0, 40.0, 16.0, 100.0));
     }
 }

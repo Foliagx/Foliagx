@@ -344,7 +344,7 @@ impl PdfDocument {
         let ready = self.outline_ready.clone();
         let pages = self.pages.len();
         thread::Builder::new()
-            .name("swiftleaf-text-layer".into())
+            .name("Foliagx-text-layer".into())
             .spawn(move || {
                 // Always initialize the text layer here, even when the
                 // outline parses successfully; `text_layer_ready` depends on
@@ -398,7 +398,7 @@ impl PdfDocument {
             let loaded = self.metadata_loaded.clone();
             let dirty = self.metadata_dirty.clone();
             thread::Builder::new()
-                .name("swiftleaf-metadata".into())
+                .name("Foliagx-metadata".into())
                 .spawn(move || {
                     let parsed = metadata::read(&source.0);
                     if dirty.load(Ordering::Relaxed) || loaded.load(Ordering::Acquire) {
@@ -598,7 +598,7 @@ fn spawn_renderer(
         let requests = requests.clone();
         let renderer_focus = focus.clone();
         thread::Builder::new()
-            .name(format!("swiftleaf-render-{worker}"))
+            .name(format!("Foliagx-render-{worker}"))
             .spawn(move || run_renderer(pdf, requests, renderer_focus))
             .expect("spawn pdf render thread");
     }
@@ -649,6 +649,11 @@ fn run_renderer(
         );
         let _ = request.reply.send(result.map(Some));
     }
+}
+
+/// Drop the cached fallback font so the next render re-reads the setting.
+pub fn invalidate_font_cache() {
+    fonts::invalidate_settings_font();
 }
 
 /// Render a page straight from PDF bytes, keeping native annotations visible.

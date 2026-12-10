@@ -13,8 +13,8 @@ use gpui::{
     MouseUpEvent, ParentElement, Render, ScrollHandle, SharedString, StatefulInteractiveElement,
     Styled, UniformListScrollHandle, Window, canvas, div, px, uniform_list,
 };
-use swiftleaf::pdf::annotations::PdfRect;
-use swiftleaf::pdf::{PdfDocument, SearchHit};
+use foliagx::pdf::annotations::PdfRect;
+use foliagx::pdf::{PdfDocument, SearchHit};
 
 use crate::{
     recent::{RecentFiles, config_dir},
@@ -28,7 +28,7 @@ use super::{
     editor::Editor,
     extensions::{CommandStore, PanelStore, ThemeRegistry, ThemeStore},
     info::{InfoData, InfoFields, panel as info_panel},
-    page_cache::{PageCache, filter_key},
+    page_cache::{PageCache, RenderEpoch, filter_key, font_key},
     page_view::{PageViewData, render_page_item},
     plugin::PluginStore,
     progress::TrackBounds,
@@ -146,7 +146,9 @@ pub struct Root {
     pub(crate) prefetch_epoch: u64,
     pub(crate) render_notify_epoch: u64,
     pub(crate) open_epoch: u64,
-    /// Bumped on every search edit; the debounced background search only
+    /// Bumped whenever a new document is installed; in-flight renders that
+    /// captured an older epoch are discarded instead of polluting the cache.
+    pub(crate) render_epoch: RenderEpoch,    /// Bumped on every search edit; the debounced background search only
     /// applies its results if the epoch is still current.
     pub(crate) search_epoch: u64,
     /// True while a document is being parsed in the background; shows the
@@ -358,6 +360,7 @@ impl Root {
             render_notify_epoch: 0,
             open_epoch: 0,
             search_epoch: 0,
+            render_epoch: RenderEpoch::default(),
             opening: false,
             open_progress: 0,
             open_progress_from: 0,
@@ -767,6 +770,7 @@ impl Render for Root {
                 scale: self.render_scale(),
                 rotation: self.rotation,
                 filter: filter_key(self.filter_appearance),
+                font: font_key(&self.settings.font_family),
                 palette,
                 item_height: self.item_height(),
                 hits: self.hits.clone(),
@@ -907,6 +911,7 @@ impl Render for Root {
                 cache: self.cache.clone(),
                 palette,
                 filter: filter_key(self.filter_appearance),
+                font: font_key(&self.settings.font_family),
                 rotation: self.rotation,
                 active_page: self.current_page,
                 thumb_scroll: self.thumb_scroll.clone(),

@@ -7,7 +7,7 @@ use gpui::RenderImage;
 use image::{Frame, ImageBuffer};
 use rayon::prelude::*;
 use smallvec::SmallVec;
-use swiftleaf::pdf::RenderedPage;
+use foliagx::pdf::RenderedPage;
 
 // Memory is deliberately generous: keeping every visited page resident makes
 // scrolling instant — a page that has ever been on screen never renders twice.
@@ -21,6 +21,10 @@ pub const THUMB_PREVIEW_SCALE: f32 = 0.12;
 pub struct RenderKey {
     pub page: usize,
     pub scale_milli: u32,
+    /// Fallback font family identity. Pages with non-embedded fonts render
+    /// different glyphs after the setting changes, so the font must be part
+    /// of the key or the cache would keep serving the old glyphs.
+    pub font: u16,
 }
 
 impl RenderKey {
@@ -28,11 +32,48 @@ impl RenderKey {
         Self {
             page,
             scale_milli: (scale.clamp(0.01, 100.0) * 1000.0).round() as u32,
+            font: 0,
         }
+    }
+
+    pub fn with_font(mut self, font: u16) -> Self {
+        self.font = font;
+        self
     }
 
     pub fn scale(self) -> f32 {
         self.scale_milli as f32 / 1000.0
+    }
+}
+
+/// Stable identity for a fallback font family, from the settings id.
+/// `system`/empty mean "no bundled fallback" and share key 0.
+pub fn font_key(family: &str) -> u16 {
+    match family {
+        "" | "system" => 0,
+        _ => {
+            let mut hash: u32 = 0x811c_9dc5;
+            for byte in family.as_bytes() {
+                hash ^= u32::from(*byte);
+                hash = hash.wrapping_mul(0x0100_0193);
+            }
+            (hash & 0xffff) as u16
+        }
+    }
+}
+
+/// Monotonic marker bumped when the document changes. Renders capture the
+/// value they started with and only publish results while it is unchanged.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct RenderEpoch(u64);
+
+impl RenderEpoch {
+    pub fn bump(self) -> Self {
+        Self(self.0.wrapping_add(1))
+    }
+
+    pub fn matches(self, other: Self) -> bool {
+        self == other
     }
 }
 
@@ -112,9 +153,10 @@ impl PageCache {
         page: usize,
         rotation: usize,
         filter: u16,
+        font: u16,
     ) -> Option<Arc<RenderImage>> {
         self.image(ImageKey::new(
-            RenderKey::new(page, PREVIEW_SCALE),
+            RenderKey::new(page, PREVIEW_SCALE).with_font(font),
             rotation,
             filter,
         ))
@@ -125,9 +167,10 @@ impl PageCache {
         page: usize,
         rotation: usize,
         filter: u16,
+        font: u16,
     ) -> Option<Arc<RenderImage>> {
         self.image(ImageKey::new(
-            RenderKey::new(page, THUMB_PREVIEW_SCALE),
+            RenderKey::new(page, THUMB_PREVIEW_SCALE).with_font(font),
             rotation,
             filter,
         ))
@@ -359,6 +402,29 @@ mod tests {
     }
 
     #[test]
+    fn render_key_includes_the_font_family() {
+        let sans = RenderKey::new(3, 1.0).with_font(font_key("plex-sans"));
+        let serif = RenderKey::new(3, 1.0).with_font(font_key("plex-serif"));
+        assert_ne!(sans, serif);
+        assert_eq!(
+            sans,
+            RenderKey::new(3, 1.0).with_font(font_key("plex-sans"))
+        );
+        assert_eq!(font_key("system"), font_key(""));
+        assert_ne!(font_key("plex-sans"), font_key("jetbrains-mono"));
+    }
+
+    #[test]
+    fn stale_render_epochs_do_not_match_after_a_document_switch() {
+        let epoch = RenderEpoch::default();
+        assert!(epoch.matches(RenderEpoch::default()));
+        let next = epoch.bump();
+        assert!(!epoch.matches(next));
+        assert!(!next.matches(next.bump()));
+        assert!(next.matches(next));
+    }
+
+    #[test]
     fn pending_keys_render_once_until_completed() {
         let mut cache = PageCache::new();
         let key = RenderKey::new(0, 1.0);
@@ -387,8 +453,13 @@ mod tests {
             ImageKey::new(RenderKey::new(4, THUMB_PREVIEW_SCALE), 0, 0),
             image,
         );
-        assert!(cache.thumb_preview(4, 0, 0).is_some());
-        assert!(cache.thumb_preview(4, 1, 0).is_none());
+        assert!(cache.thumb_preview(4, 0, 0, 0).is_some());
+        assert!(cache.thumb_preview(4, 1, 0, 0).is_none());
+        assert!(
+            cache
+                .thumb_preview(4, 0, 0, font_key("plex-sans"))
+                .is_none()
+        );
         assert!(
             cache
                 .image(ImageKey::new(RenderKey::new(4, 0.25), 0, 0))

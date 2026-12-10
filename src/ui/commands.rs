@@ -3,7 +3,7 @@ use std::{
     process::Command,
     sync::{
         Arc,
-        atomic::{AtomicU8, Ordering},
+        atomic::{AtomicU8, AtomicU64, Ordering},
     },
     time::Duration,
 };
@@ -13,14 +13,14 @@ use gpui::{
     MouseUpEvent, PathPromptOptions, ScrollHandle, ScrollWheelEvent, Window, px,
 };
 
-use swiftleaf::pdf::{OpenError, PdfDocument};
+use foliagx::pdf::{OpenError, PdfDocument};
 
 use crate::{actions::*, recent::config_dir};
 
 use super::{
     page_cache::{
-        ImageKey, PREVIEW_SCALE, RenderKey, page_at_offset, prefetch_pages, to_render_image,
-        to_rgba_image,
+        ImageKey, PREVIEW_SCALE, RenderKey, font_key, page_at_offset, prefetch_pages,
+        to_render_image, to_rgba_image,
     },
     root::{FitMode, Root, ViewMode},
     sidebar::SidebarTab,
@@ -54,7 +54,7 @@ impl Root {
                 .unmark_pending(key);
             return;
         };
-        let cache = self.cache.clone();
+        let epoch = self.render_epoch;
         let weak = cx.weak_entity();
         let image_key = ImageKey::new(key, rotation, filter);
         let task = cx.background_spawn(async move {
@@ -72,25 +72,34 @@ impl Root {
         });
         cx.spawn(async move |_, app| {
             let result = task.await;
-            let mut guard = cache.lock().expect("page cache lock");
-            match result {
-                Ok(Some((page, image))) => {
-                    guard.insert_raw(key, page);
-                    guard.insert_image(image_key, image);
+            let inserted = weak.update(app, |root, cx| {
+                // A render that started before a document switch must not
+                // publish pixels into the new document's cache.
+                if !root.render_epoch.matches(epoch) {
+                    return false;
                 }
-                Ok(None) => {
-                    guard.unmark_pending(key);
-                    return;
-                }
-                Err(err) => {
-                    guard.unmark_pending(key);
-                    let _ = weak.update(app, |root, cx| {
+                let mut guard = root.cache.lock().expect("page cache lock");
+                match result {
+                    Ok(Some((page, image))) => {
+                        guard.insert_raw(key, page);
+                        guard.insert_image(image_key, image);
+                    }
+                    Ok(None) => {
+                        guard.unmark_pending(key);
+                        return false;
+                    }
+                    Err(err) => {
+                        guard.unmark_pending(key);
+                        drop(guard);
                         root.show_error(format!("Render failed: {err}"), cx);
-                    });
-                    return;
+                        return false;
+                    }
                 }
+                true
+            });
+            if !matches!(inserted, Ok(true)) {
+                return;
             }
-            drop(guard);
             // Coalesce completion repaints: a prefetch burst finishes one
             // page at a time and repainting the whole window per page stalls
             // the frame loop. One repaint per 60ms window shows everything.
@@ -253,6 +262,10 @@ impl Root {
         match result {
             Ok(document) => {
                 self.document = Some(Arc::new(document));
+                // Invalidate work started for the previous document before
+                // any new render or search can be applied.
+                self.render_epoch = self.render_epoch.bump();
+                self.search_epoch = self.search_epoch.wrapping_add(1);
                 if self.show_info {
                     self.sync_info_fields(cx);
                 }
@@ -266,6 +279,8 @@ impl Root {
                 self.current_page = 0;
                 self.hits.clear();
                 self.active_hit = None;
+                self.search_query.clear();
+                self.search_field.update(cx, |field, cx| field.clear(cx));
                 self.clear_text_selection();
                 self.annotation.tool = None;
                 self.annotation.selected = None;
@@ -291,7 +306,16 @@ impl Root {
                             .timer(Duration::from_millis(100))
                             .await;
                         if document.as_ref().is_none_or(|doc| doc.outline_ready()) {
-                            let _ = weak.update(app, |_, cx| cx.notify());
+                            let _ = weak.update(app, |root, cx| {
+                                if root.sidebar_tab == SidebarTab::Outline
+                                    && document
+                                        .as_ref()
+                                        .is_some_and(|doc| doc.outline_snapshot().is_empty())
+                                {
+                                    root.sidebar_tab = SidebarTab::Thumbnails;
+                                }
+                                cx.notify();
+                            });
                             break;
                         }
                     }
@@ -336,6 +360,7 @@ impl Root {
         // completely on large documents. Debounce, then search in the
         // background and apply only the latest query's results.
         let query = query.to_string();
+        let document_id = Arc::as_ptr(&document) as usize;
         let weak = cx.weak_entity();
         cx.spawn(async move |_, app| {
             app.background_executor()
@@ -353,7 +378,13 @@ impl Root {
             };
             let hits = task.await;
             let _ = weak.update(app, |root, cx| {
-                if root.search_epoch == epoch {
+                let current_document = root.document.as_ref().map(|doc| Arc::as_ptr(doc) as usize);
+                if search_results_are_current(
+                    epoch,
+                    root.search_epoch,
+                    document_id,
+                    current_document,
+                ) {
                     root.hits = hits;
                     root.active_hit = if root.hits.is_empty() { None } else { Some(0) };
                     cx.notify();
@@ -454,16 +485,17 @@ impl Root {
         pages.sort_by_key(|page| (page.abs_diff(current), *page));
         let rotation = self.rotation;
         let filter = super::page_cache::filter_key(self.appearance);
+        let font = font_key(&self.settings.font_family);
         let scale = self.render_scale();
         for index in pages {
-            let key = RenderKey::new(index, scale);
+            let key = RenderKey::new(index, scale).with_font(font);
             if index.abs_diff(current) > 1 {
                 // Far pages paint a fast low-res copy first so flipping
                 // through shows content within a frame; the full render
                 // follows behind it. The current page and its neighbours go
                 // straight to full quality so they never wait behind a
                 // queue of preview requests.
-                let preview_key = RenderKey::new(index, PREVIEW_SCALE);
+                let preview_key = RenderKey::new(index, PREVIEW_SCALE).with_font(font);
                 self.ensure_rendered(index, preview_key, rotation, filter, false, cx);
             }
             self.ensure_rendered(index, key, rotation, filter, true, cx);
@@ -540,30 +572,29 @@ impl Root {
             self.show_error("Open a PDF before exporting", cx);
             return;
         };
-        let bytes = match document.save_with_annotations() {
-            Ok(bytes) => bytes,
-            Err(err) => {
-                self.show_error(err, cx);
-                return;
-            }
-        };
+        let path = path.to_path_buf();
         let family = self.settings.font_family_name();
-        let page = match swiftleaf::pdf::render_bytes_with_annotations(
-            bytes,
-            self.current_page,
-            self.render_scale(),
-            family,
-        ) {
-            Ok(page) => page,
-            Err(err) => {
-                self.show_error(format!("Export failed: {err}"), cx);
-                return;
+        let scale = self.render_scale();
+        let page = self.current_page;
+        let rotation = self.rotation;
+        let weak = cx.weak_entity();
+        // Serialisation, rasterisation and PNG encoding of a large annotated
+        // page can take seconds; none of it may run on the UI thread.
+        let task = cx.background_spawn(async move {
+            let bytes = document.save_with_annotations()?;
+            let rendered =
+                foliagx::pdf::render_bytes_with_annotations(bytes, page, scale, family)?;
+            let image = to_rgba_image(&rendered, rotation);
+            image::DynamicImage::ImageRgba8(image)
+                .save(&path)
+                .map_err(|err| format!("Export failed: {err}"))
+        });
+        cx.spawn(async move |_, app| {
+            if let Err(err) = task.await {
+                let _ = weak.update(app, |root, cx| root.show_error(err, cx));
             }
-        };
-        let image = to_rgba_image(&page, self.rotation);
-        if let Err(err) = image::DynamicImage::ImageRgba8(image).save(path) {
-            self.show_error(format!("Export failed: {err}"), cx);
-        }
+        })
+        .detach();
         cx.notify();
     }
 
@@ -572,49 +603,23 @@ impl Root {
             self.show_error("Open a PDF before printing", cx);
             return;
         };
-        let bytes = match document.save_with_annotations() {
-            Ok(bytes) => bytes,
-            Err(err) => {
-                self.show_error(err, cx);
-                return;
-            }
-        };
-        let stamp = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|elapsed| elapsed.as_millis())
-            .unwrap_or(0);
-        let path = std::env::temp_dir().join(format!("swiftleaf-print-{stamp}.pdf"));
-        if let Err(err) = std::fs::write(&path, &bytes) {
-            self.show_error(format!("Could not prepare the print file: {err}"), cx);
-            return;
-        }
-        let result = std::thread::spawn(move || {
-            #[cfg(target_os = "windows")]
-            {
-                Command::new("cmd")
-                    .args(["/c", "start", "/print"])
-                    .arg(&path)
-                    .status()
-                    .map(|_| ())
-            }
-            #[cfg(target_os = "macos")]
-            {
-                Command::new("open")
-                    .args(["-a", "Preview"])
-                    .arg(&path)
-                    .status()
-                    .map(|_| ())
-            }
-            #[cfg(not(any(target_os = "windows", target_os = "macos")))]
-            {
-                Command::new("lp").arg(&path).status().map(|_| ())
+        let weak = cx.weak_entity();
+        let task = cx.background_spawn(async move {
+            let bytes = document.save_with_annotations()?;
+            let path = print_temp_path();
+            std::fs::write(&path, &bytes)
+                .map_err(|err| format!("Could not prepare the print file: {err}"))?;
+            print_command(&path)
+                .spawn()
+                .map(|_| ())
+                .map_err(|_| "Could not start the system print dialog".to_string())
+        });
+        cx.spawn(async move |_, app| {
+            if let Err(err) = task.await {
+                let _ = weak.update(app, |root, cx| root.show_error(err, cx));
             }
         })
-        .join();
-        match result {
-            Ok(Ok(())) => {}
-            _ => self.show_error("Could not start the system print dialog", cx),
-        }
+        .detach();
         cx.notify();
     }
 
@@ -637,28 +642,21 @@ impl Root {
     /// Open an external URL with the system browser.
     pub(crate) fn open_url(&mut self, url: &str, cx: &mut Context<Self>) {
         let url = url.to_string();
-        let result = std::thread::spawn(move || {
-            #[cfg(target_os = "windows")]
-            {
-                Command::new("cmd")
-                    .args(["/c", "start", ""])
-                    .arg(&url)
-                    .status()
-                    .map(|_| ())
-            }
-            #[cfg(target_os = "macos")]
-            {
-                Command::new("open").arg(&url).status().map(|_| ())
-            }
-            #[cfg(not(any(target_os = "windows", target_os = "macos")))]
-            {
-                Command::new("xdg-open").arg(&url).status().map(|_| ())
+        let weak = cx.weak_entity();
+        // Spawning a browser through `cmd /c start` or `xdg-open` can take
+        // hundreds of milliseconds and must not stall the frame loop.
+        let task = cx.background_spawn(async move {
+            open_url_command(&url)
+                .spawn()
+                .map(|_| ())
+                .map_err(|_| "Could not open link".to_string())
+        });
+        cx.spawn(async move |_, app| {
+            if let Err(err) = task.await {
+                let _ = weak.update(app, |root, cx| root.show_error(err, cx));
             }
         })
-        .join();
-        if !matches!(result, Ok(Ok(()))) {
-            self.show_error("Could not open link", cx);
-        }
+        .detach();
     }
 
     pub(crate) fn clear_text_selection(&mut self) {
@@ -906,5 +904,102 @@ impl Root {
             return;
         }
         cx.write_to_clipboard(ClipboardItem::new_string(self.selected_text.clone()));
+    }
+}
+
+/// Search results may only be applied while the query epoch is current and
+/// the document they were computed from is still the open one.
+fn search_results_are_current(
+    epoch: u64,
+    current_epoch: u64,
+    document: usize,
+    current_document: Option<usize>,
+) -> bool {
+    epoch == current_epoch && current_document == Some(document)
+}
+
+fn print_temp_path() -> PathBuf {
+    static SEQUENCE: AtomicU64 = AtomicU64::new(0);
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_millis())
+        .unwrap_or(0);
+    let sequence = SEQUENCE.fetch_add(1, Ordering::Relaxed);
+    std::env::temp_dir().join(format!(
+        "Foliagx-print-{}-{stamp}-{sequence}.pdf",
+        std::process::id()
+    ))
+}
+
+fn print_command(path: &Path) -> Command {
+    #[cfg(target_os = "windows")]
+    {
+        let mut command = Command::new("cmd");
+        command.args(["/c", "start", "/print"]).arg(path);
+        command
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let mut command = Command::new("open");
+        command.args(["-a", "Preview"]).arg(path);
+        command
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    {
+        let mut command = Command::new("lp");
+        command.arg(path);
+        command
+    }
+}
+
+fn open_url_command(url: &str) -> Command {
+    #[cfg(target_os = "windows")]
+    {
+        let mut command = Command::new("cmd");
+        command.args(["/c", "start", ""]).arg(url);
+        command
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let mut command = Command::new("open");
+        command.arg(url);
+        command
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    {
+        let mut command = Command::new("xdg-open");
+        command.arg(url);
+        command
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn search_results_from_another_document_are_rejected() {
+        assert!(search_results_are_current(4, 4, 42, Some(42)));
+        assert!(!search_results_are_current(4, 5, 42, Some(42)));
+        assert!(!search_results_are_current(4, 4, 42, Some(7)));
+        assert!(!search_results_are_current(4, 4, 42, None));
+    }
+
+    #[test]
+    fn print_temp_paths_are_unique_and_are_pdf_files() {
+        let first = print_temp_path();
+        let second = print_temp_path();
+        assert_ne!(first, second);
+        assert_eq!(first.extension().and_then(|ext| ext.to_str()), Some("pdf"));
+    }
+
+    #[test]
+    fn external_commands_receive_the_url_without_joining() {
+        let command = open_url_command("https://example.com");
+        let arguments: Vec<_> = command
+            .get_args()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect();
+        assert!(arguments.iter().any(|arg| arg == "https://example.com"));
     }
 }

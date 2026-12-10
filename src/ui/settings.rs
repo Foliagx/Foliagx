@@ -144,7 +144,7 @@ impl PanelSection for AboutSection {
                 div()
                     .text_sm()
                     .text_color(palette.text)
-                    .child(format!("Swiftleaf {}", env!("CARGO_PKG_VERSION"))),
+                    .child(format!("Foliagx {}", env!("CARGO_PKG_VERSION"))),
             )
             .child(
                 div()
@@ -320,7 +320,11 @@ impl Root {
         self.last_settings_json = text.clone();
         if let Ok(next) = serde_json::from_str::<Settings>(&text) {
             let appearance_changed = next.vibrancy != self.settings.vibrancy;
+            let font_changed = next.font_family != self.settings.font_family;
             self.settings = next;
+            if font_changed {
+                foliagx::pdf::invalidate_font_cache();
+            }
             self.toolbar_pinned_frame = self.settings.show_toolbar;
             self.toolbar_reveal_progress = if self.settings.show_toolbar { 1.0 } else { 0.0 };
             self.theme = Theme::from_id(&self.settings.theme).unwrap_or(self.theme);
@@ -424,7 +428,7 @@ impl Root {
     }
 
     /// Continuous PDF content filter drag (0.0 = original, 1.0 = inverted).
-    /// Only the rendered pages change — the app chrome keeps its theme.
+    /// Only the rendered pages change 鈥?the app chrome keeps its theme.
     /// The tint applies live while the bar is dragged; the quantized cache
     /// key converts cached raw pages cheaply per tick.
     pub(crate) fn set_appearance(&mut self, t: f32, cx: &mut Context<Self>) {
@@ -543,7 +547,11 @@ impl Root {
         let text = self.json_field.read(cx).text().to_string();
         if let Ok(next) = serde_json::from_str::<Settings>(&text) {
             let appearance_changed = next.vibrancy != self.settings.vibrancy;
+            let font_changed = next.font_family != self.settings.font_family;
             self.settings = next;
+            if font_changed {
+                foliagx::pdf::invalidate_font_cache();
+            }
             self.toolbar_pinned_frame = self.settings.show_toolbar;
             self.toolbar_reveal_progress = if self.settings.show_toolbar { 1.0 } else { 0.0 };
             self.theme = Theme::from_id(&self.settings.theme).unwrap_or(self.theme);
