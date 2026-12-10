@@ -55,7 +55,7 @@ impl Root {
                 cx.stop_propagation();
             }
             "h" if !shift => {
-                self.set_cursor_tool(CursorTool::Hand, cx);
+                self.hand_tool(&HandTool, window, cx);
                 cx.stop_propagation();
             }
             _ => {}
@@ -82,7 +82,12 @@ impl Root {
     }
 
     pub fn hand_tool(&mut self, _: &HandTool, _window: &mut Window, cx: &mut Context<Self>) {
-        self.set_cursor_tool(CursorTool::Hand, cx);
+        let tool = if self.cursor_tool == CursorTool::Hand {
+            CursorTool::Text
+        } else {
+            CursorTool::Hand
+        };
+        self.set_cursor_tool(tool, cx);
     }
 
     pub fn open(&mut self, _: &Open, window: &mut Window, cx: &mut Context<Self>) {
@@ -378,6 +383,14 @@ impl Root {
     }
 
     pub(crate) fn set_sidebar_tab(&mut self, tab: SidebarTab, cx: &mut Context<Self>) {
+        if tab == SidebarTab::Outline
+            && self
+                .document
+                .as_ref()
+                .is_none_or(|doc| doc.outline_snapshot().is_empty())
+        {
+            return;
+        }
         self.sidebar_tab = tab;
         cx.notify();
     }

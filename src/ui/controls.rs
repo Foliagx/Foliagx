@@ -57,12 +57,6 @@ pub fn section_shell(title: &'static str, palette: Palette) -> gpui::Stateful<gp
         )
 }
 
-/// Divider drawn between rows of a settings card. Rows themselves carry no
-/// border, so the last row never ends the card with a stray line.
-pub fn row_divider(palette: Palette) -> AnyElement {
-    div().h(px(1.0)).bg(palette.border).into_any_element()
-}
-
 pub fn option_row(
     label: &'static str,
     description: &'static str,
@@ -334,20 +328,28 @@ pub fn slider(
             div()
                 .w(px(inner))
                 .h(px(4.0))
-                .rounded(px(2.0))
                 .relative()
-                .bg(palette.surface)
-                .border_1()
-                .border_color(palette.border)
                 .child(
                     div()
                         .absolute()
                         .left_0()
                         .top_0()
-                        .w(px((inner - 2.0) * fraction))
-                        .h_full()
+                        .w(px(inner))
+                        .h(px(4.0))
                         .rounded(px(2.0))
-                        .bg(palette.accent),
+                        .bg(palette.surface)
+                        .border_1()
+                        .border_color(palette.border)
+                        .child(
+                            div()
+                                .absolute()
+                                .left_0()
+                                .top_0()
+                                .w(px((inner - 2.0) * fraction))
+                                .h_full()
+                                .rounded(px(2.0))
+                                .bg(palette.accent),
+                        ),
                 )
                 .child(
                     div()

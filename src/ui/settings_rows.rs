@@ -1,12 +1,12 @@
 use super::{
     buttons::text_button,
     controls::{
-        BoundsCell, CARD_PADDING, SliderKind, option_row, row_divider, section_shell, select_menu,
-        slider, slider_value_label, switch_row,
+        BoundsCell, SliderKind, option_row, section_shell, select_menu, slider, slider_value_label,
+        switch_row,
     },
     extensions::ThemeRegistry,
     root::Root,
-    settings::{CATEGORIES, SETTINGS_KEYS, SettingsCategory},
+    settings::{CATEGORIES, SettingsCategory},
 };
 use crate::{
     actions::CloseSettings,
@@ -38,9 +38,9 @@ impl Root {
             .overflow_scroll()
             .gap(px(14.0))
             .px(px(8.0));
-        // Keybindings, plugins and about render their own section cards;
-        // every other category's rows are wrapped in one here so the text
-        // never touches the card edges.
+        // Keybindings and about render their own section cards; every other
+        // category's rows are wrapped in one here so the text never touches
+        // the card edges.
         let push_rows = |content: gpui::Stateful<gpui::Div>,
                          category,
                          rows: Vec<AnyElement>|
@@ -50,7 +50,7 @@ impl Root {
             }
             if matches!(
                 category,
-                SettingsCategory::Keybindings | SettingsCategory::Plugins | SettingsCategory::About
+                SettingsCategory::Keybindings | SettingsCategory::About
             ) {
                 let mut wrapper = div().flex().flex_col();
                 for row in rows {
@@ -59,10 +59,7 @@ impl Root {
                 content.child(wrapper)
             } else {
                 let mut card = section_shell(category.label(), palette);
-                for (index, row) in rows.into_iter().enumerate() {
-                    if index > 0 {
-                        card = card.child(row_divider(palette));
-                    }
+                for row in rows {
                     card = card.child(row);
                 }
                 content.child(card)
@@ -585,63 +582,6 @@ impl Root {
                 .sections()
                 .iter()
                 .filter(|section| section.id() == "keybindings")
-                .map(|section| section.render(palette))
-                .collect(),
-            SettingsCategory::Advanced => {
-                let mut rows = Vec::new();
-                if included(&["Edit settings.json", "Edit all settings as JSON."]) {
-                    let json_root = cx.weak_entity();
-                    rows.push(
-                        option_row(
-                            "Edit settings.json",
-                            "Edit all settings in a floating editor. Changes apply on Apply.",
-                            palette,
-                            text_button(
-                                json_root,
-                                "edit-settings-json",
-                                "Edit",
-                                false,
-                                palette,
-                                "Open the settings.json editor",
-                                |root, _, cx| root.open_json_editor(cx),
-                            ),
-                        )
-                        .into_any_element(),
-                    );
-                }
-                if included(&["Available keys", "theme", "vibrancy", "font_family"]) {
-                    rows.push(
-                        div()
-                            .w_full()
-                            .mx(px(-CARD_PADDING))
-                            .px(px(CARD_PADDING))
-                            .py(px(8.0))
-                            .flex()
-                            .flex_col()
-                            .gap(px(4.0))
-                            .child(
-                                div()
-                                    .text_sm()
-                                    .text_color(palette.text)
-                                    .child("Available keys"),
-                            )
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .font_family("JetBrains Mono")
-                                    .text_color(palette.muted)
-                                    .child(SETTINGS_KEYS),
-                            )
-                            .into_any_element(),
-                    );
-                }
-                rows
-            }
-            SettingsCategory::Plugins => self
-                .panels
-                .sections()
-                .iter()
-                .filter(|section| section.id() == "plugins")
                 .map(|section| section.render(palette))
                 .collect(),
             SettingsCategory::About => self

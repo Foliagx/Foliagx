@@ -5,7 +5,7 @@ use gpui::{
     InteractiveElement, IntoElement, MouseButton, ParentElement, SharedString, Styled, WeakEntity,
     Window, div, ease_out_quint, px,
 };
-use swiftleaf::pdf::metadata::Metadata;
+use foliagx::pdf::metadata::Metadata;
 
 use crate::actions::ToggleInfo;
 use crate::settings::{MAX_INFO_WIDTH, MIN_INFO_WIDTH};
@@ -87,7 +87,6 @@ pub fn panel(data: InfoData<'_>) -> AnyElement {
         .child(labeled_field("Author", &fields.author, palette))
         .child(labeled_field("Subject", &fields.subject, palette))
         .child(labeled_field("Keywords", &fields.keywords, palette))
-        .child(div().h(px(1.0)).bg(palette.border))
         .child(section_title("File", palette));
 
     let size_label = size.map(|bytes| {

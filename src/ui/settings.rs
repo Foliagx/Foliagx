@@ -17,7 +17,7 @@ use crate::{
 
 use super::{
     buttons::text_button,
-    controls::{BoundsCell, CARD_PADDING, SliderKind, row_divider, section_shell},
+    controls::{BoundsCell, CARD_PADDING, SliderKind, section_shell},
     extensions::{CommandStore, PanelSection, PanelStore},
     menu::keycaps,
     root::Root,
@@ -25,37 +25,20 @@ use super::{
 
 const WATCH_INTERVAL: Duration = Duration::from_secs(1);
 
-pub(super) const SETTINGS_KEYS: &str = "theme: dark | light | contrast\n\
-vibrancy: opaque | transparent | blurred | mica\n\
-vibrancy_opacity: 0.1 - 1.0\n\
-font_family: system | plex-sans | plex-serif | jetbrains-mono\n\
-font_size: 12 - 18\n\
-accent: #rrggbb or empty for the theme default\n\
-progress_bar: true | false\n\
-animations: true | false\n\
-thumbnail_width: 160 - 320\n\
-info_width: 220 - 520\n\
-restore_last_document: true | false\n\
-last_document: path";
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum SettingsCategory {
     Appearance,
     Typography,
     Reading,
     Keybindings,
-    Advanced,
-    Plugins,
     About,
 }
 
-pub(super) const CATEGORIES: [SettingsCategory; 7] = [
+pub(super) const CATEGORIES: [SettingsCategory; 5] = [
     SettingsCategory::Appearance,
     SettingsCategory::Typography,
     SettingsCategory::Reading,
     SettingsCategory::Keybindings,
-    SettingsCategory::Advanced,
-    SettingsCategory::Plugins,
     SettingsCategory::About,
 ];
 
@@ -66,8 +49,6 @@ impl SettingsCategory {
             Self::Typography => "Typography",
             Self::Reading => "Reading",
             Self::Keybindings => "Keybindings",
-            Self::Advanced => "Advanced",
-            Self::Plugins => "Plugins",
             Self::About => "About",
         }
     }
@@ -78,8 +59,6 @@ impl SettingsCategory {
             Self::Typography => "typography",
             Self::Reading => "reading",
             Self::Keybindings => "keybindings",
-            Self::Advanced => "advanced",
-            Self::Plugins => "plugins",
             Self::About => "about",
         }
     }
@@ -100,10 +79,7 @@ impl PanelSection for KeybindingsSection {
 
     fn render(&self, palette: Palette) -> AnyElement {
         let mut section = section_shell(self.title(), palette);
-        for (index, (name, keys)) in self.rows.iter().enumerate() {
-            if index > 0 {
-                section = section.child(row_divider(palette));
-            }
+        for (name, keys) in &self.rows {
             section = section.child(
                 div()
                     .flex()
@@ -156,61 +132,9 @@ impl PanelSection for AboutSection {
     }
 }
 
-pub(crate) struct PluginSection {
-    names: Vec<String>,
-    errors: Vec<String>,
-}
-
-impl PanelSection for PluginSection {
-    fn id(&self) -> &'static str {
-        "plugins"
-    }
-
-    fn title(&self) -> &'static str {
-        "Plugins"
-    }
-
-    fn render(&self, palette: Palette) -> AnyElement {
-        let mut section = section_shell(self.title(), palette);
-        if self.names.is_empty() {
-            section = section.child(
-                div()
-                    .text_sm()
-                    .text_color(palette.text)
-                    .child("No plugins loaded"),
-            );
-        } else {
-            for name in &self.names {
-                section =
-                    section.child(div().text_sm().text_color(palette.text).child(name.clone()));
-            }
-        }
-        for error in &self.errors {
-            section = section.child(
-                div()
-                    .text_xs()
-                    .text_color(palette.muted)
-                    .child(error.clone()),
-            );
-        }
-        section
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(palette.muted)
-                    .child("Manifest-only; dynamic loading is not enabled"),
-            )
-            .into_any_element()
-    }
-}
-
-pub(crate) fn panel_registry(plugin_names: Vec<String>, plugin_errors: Vec<String>) -> PanelStore {
+pub(crate) fn panel_registry() -> PanelStore {
     let mut panels = PanelStore::default();
     panels.register(Box::new(AboutSection));
-    panels.register(Box::new(PluginSection {
-        names: plugin_names,
-        errors: plugin_errors,
-    }));
     panels
 }
 
@@ -405,7 +329,7 @@ impl Root {
         let next = width.clamp(MIN_THUMBNAIL_WIDTH, MAX_THUMBNAIL_WIDTH);
         if (next - self.settings.thumbnail_width).abs() > 0.01 {
             self.settings.thumbnail_width = next;
-            if self.slider_drag.is_none() {
+            if self.slider_drag.is_none() && self.thumbnail_width_drag.is_none() {
                 self.save_settings();
             }
             cx.notify();
@@ -428,7 +352,7 @@ impl Root {
     }
 
     /// Continuous PDF content filter drag (0.0 = original, 1.0 = inverted).
-    /// Only the rendered pages change 鈥?the app chrome keeps its theme.
+    /// Only the rendered pages change — the app chrome keeps its theme.
     /// The tint applies live while the bar is dragged; the quantized cache
     /// key converts cached raw pages cheaply per tick.
     pub(crate) fn set_appearance(&mut self, t: f32, cx: &mut Context<Self>) {
@@ -505,6 +429,8 @@ impl Root {
             .update(cx, |field, cx| field.set_text(default, cx));
     }
 
+    // Kept for when the Advanced category ships again.
+    #[allow(dead_code)]
     pub(crate) fn open_json_editor(&mut self, cx: &mut Context<Self>) {
         let text = self.settings.serialize();
         self.json_field
@@ -547,11 +473,7 @@ impl Root {
         let text = self.json_field.read(cx).text().to_string();
         if let Ok(next) = serde_json::from_str::<Settings>(&text) {
             let appearance_changed = next.vibrancy != self.settings.vibrancy;
-            let font_changed = next.font_family != self.settings.font_family;
             self.settings = next;
-            if font_changed {
-                foliagx::pdf::invalidate_font_cache();
-            }
             self.toolbar_pinned_frame = self.settings.show_toolbar;
             self.toolbar_reveal_progress = if self.settings.show_toolbar { 1.0 } else { 0.0 };
             self.theme = Theme::from_id(&self.settings.theme).unwrap_or(self.theme);
@@ -727,8 +649,16 @@ impl Root {
     }
 
     pub(crate) fn set_font_family(&mut self, id: &'static str, cx: &mut Context<Self>) {
+        if self.settings.font_family == id {
+            return;
+        }
         self.settings.font_family = id.to_string();
         self.save_settings();
+        foliagx::pdf::invalidate_font_cache();
+        // Page cache keys include the font family, so visible pages request
+        // fresh renders; warm the neighbourhood as well to avoid waits while
+        // scrolling through the new glyphs.
+        self.prefetch_neighbors(cx);
         cx.notify();
     }
 

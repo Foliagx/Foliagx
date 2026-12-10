@@ -13,7 +13,6 @@ mod menu;
 mod overlays;
 mod page_cache;
 mod page_view;
-mod plugin;
 mod progress;
 mod root;
 pub(crate) mod settings;

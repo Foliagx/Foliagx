@@ -7,8 +7,9 @@ use gpui::{
     UniformListScrollHandle, WeakEntity, canvas, div, ease_out_quint, img, point, px, uniform_list,
 };
 use std::time::Duration;
-use swiftleaf::pdf::{OutlineItem, PdfDocument};
+use foliagx::pdf::{OutlineItem, PdfDocument};
 
+use crate::settings::{MAX_THUMBNAIL_WIDTH, MIN_THUMBNAIL_WIDTH};
 use crate::theme::Palette;
 
 use super::{
@@ -50,6 +51,8 @@ pub struct SidebarData {
     pub palette: Palette,
     /// PDF content filter fraction (0 = original, 1000 = inverted).
     pub filter: u16,
+    /// Fallback font family identity, part of every render key.
+    pub font: u16,
     pub rotation: usize,
     pub active_page: usize,
     pub thumb_scroll: UniformListScrollHandle,
@@ -71,6 +74,7 @@ pub fn render_sidebar(data: &SidebarData, tab: SidebarTab) -> impl IntoElement {
         .as_ref()
         .map(|doc| doc.outline_snapshot())
         .unwrap_or_default();
+    let has_outline = !outline.is_empty();
 
     let body: AnyElement = match tab {
         SidebarTab::Outline => div()
@@ -87,6 +91,7 @@ pub fn render_sidebar(data: &SidebarData, tab: SidebarTab) -> impl IntoElement {
             let cache = data.cache.clone();
             let rotation = data.rotation;
             let filter = data.filter;
+            let font = data.font;
             let thumb_palette = data.palette;
             let thumb_root = data.root.clone();
             let active = data.active_page;
@@ -102,6 +107,7 @@ pub fn render_sidebar(data: &SidebarData, tab: SidebarTab) -> impl IntoElement {
                             &cache,
                             rotation,
                             filter,
+                            font,
                             thumb_palette,
                             &thumb_root,
                             thumb_max_w,
@@ -181,13 +187,29 @@ pub fn render_sidebar(data: &SidebarData, tab: SidebarTab) -> impl IntoElement {
         )
         .into_any_element();
 
+    let resize_root = data.root.clone();
+    let resize = div()
+        .id("sidebar-resize")
+        .absolute()
+        .top(px(0.0))
+        .right(px(0.0))
+        .bottom(px(0.0))
+        .w(px(5.0))
+        .occlude()
+        .cursor(CursorStyle::ResizeLeftRight)
+        .hover(move |style| style.bg(palette.hover_overlay))
+        .on_mouse_down(MouseButton::Left, move |event, _, cx| {
+            let _ = resize_root.update(cx, |root, cx| {
+                root.begin_thumbnail_width_drag(event.position.x.as_f32(), cx);
+            });
+        });
+
     let panel = div()
+        .relative()
         .w(px(data.sidebar_width))
         .h_full()
         .flex()
         .flex_col()
-        .border_r_1()
-        .border_color(palette.border)
         .child(
             div()
                 .flex()
@@ -198,13 +220,12 @@ pub fn render_sidebar(data: &SidebarData, tab: SidebarTab) -> impl IntoElement {
                 // buttons are 28px wide and inset 12px, so the icons sit on
                 // the same vertical axis.
                 .px(px(12.0))
-                .border_b_1()
-                .border_color(palette.border)
                 .child(tab_button(
                     "outline",
                     "icons/outline.svg",
                     SidebarTab::Outline,
                     tab,
+                    has_outline,
                     palette,
                     root.clone(),
                 ))
@@ -213,11 +234,13 @@ pub fn render_sidebar(data: &SidebarData, tab: SidebarTab) -> impl IntoElement {
                     "icons/pages.svg",
                     SidebarTab::Thumbnails,
                     tab,
+                    true,
                     palette,
                     root.clone(),
                 )),
         )
-        .child(body);
+        .child(body)
+        .child(resize);
     if palette.is_translucent() {
         panel
     } else {
@@ -230,6 +253,7 @@ fn tab_button(
     icon: &'static str,
     tab: SidebarTab,
     active: SidebarTab,
+    enabled: bool,
     palette: Palette,
     root: WeakEntity<Root>,
 ) -> impl IntoElement {
@@ -240,10 +264,11 @@ fn tab_button(
         palette.muted
     };
     let tooltip = match tab {
+        SidebarTab::Outline if !enabled => "No outline",
         SidebarTab::Outline => "Outline",
         SidebarTab::Thumbnails => "Thumbnails",
     };
-    div()
+    let mut button = div()
         .id(format!("sidebar-tab-{id}"))
         .w(px(28.0))
         .h(px(28.0))
@@ -256,26 +281,30 @@ fn tab_button(
         } else {
             gpui::rgba(0x00000000)
         })
-        .hover(move |style| {
-            if selected {
-                style.bg(palette.active_overlay)
-            } else {
-                style.bg(palette.hover_overlay)
-            }
-        })
-        .active(move |style| style.bg(palette.active_overlay))
-        .cursor(CursorStyle::PointingHand)
-        .tooltip(move |_, cx| tooltip_view(tooltip, palette, cx))
-        .on_mouse_down(MouseButton::Left, move |_, _, cx| {
-            let _ = root.update(cx, |root, cx| root.set_sidebar_tab(tab, cx));
-        })
-        .child(
-            gpui::svg()
-                .path(icon)
-                .w(px(16.0))
-                .h(px(16.0))
-                .text_color(color),
-        )
+        .opacity(if enabled { 1.0 } else { 0.45 })
+        .tooltip(move |_, cx| tooltip_view(tooltip, palette, cx));
+    if enabled {
+        button = button
+            .hover(move |style| {
+                if selected {
+                    style.bg(palette.active_overlay)
+                } else {
+                    style.bg(palette.hover_overlay)
+                }
+            })
+            .active(move |style| style.bg(palette.active_overlay))
+            .cursor(CursorStyle::PointingHand)
+            .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                let _ = root.update(cx, |root, cx| root.set_sidebar_tab(tab, cx));
+            });
+    }
+    button.child(
+        gpui::svg()
+            .path(icon)
+            .w(px(16.0))
+            .h(px(16.0))
+            .text_color(color),
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -286,6 +315,7 @@ fn thumbnail_item(
     cache: &Arc<Mutex<PageCache>>,
     rotation: usize,
     filter: u16,
+    font: u16,
     palette: Palette,
     root: &WeakEntity<Root>,
     thumb_max_w: f32,
@@ -296,14 +326,14 @@ fn thumbnail_item(
         return div().into_any_element();
     };
 
-    let key = RenderKey::new(index, THUMB_SCALE);
+    let key = RenderKey::new(index, THUMB_SCALE).with_font(font);
     let image_key = ImageKey::new(key, rotation, filter);
-    let preview_key = RenderKey::new(index, THUMB_PREVIEW_SCALE);
+    let preview_key = RenderKey::new(index, THUMB_PREVIEW_SCALE).with_font(font);
     let preview_image_key = ImageKey::new(preview_key, rotation, filter);
     let mut cache = cache.lock().expect("page cache lock");
     let image = cached_image(&mut cache, key, image_key, rotation, filter);
     let preview = if image.is_none() {
-        let cached = cache.thumb_preview(index, rotation, filter);
+        let cached = cache.thumb_preview(index, rotation, filter, font);
         cached
             .or_else(|| cached_image(&mut cache, preview_key, preview_image_key, rotation, filter))
     } else {
@@ -756,19 +786,6 @@ fn outline_rows(
                 }
             });
 
-        // Indentation guides.
-        for level in 0..depth {
-            row = row.child(
-                div()
-                    .absolute()
-                    .left(px(10.0 + 14.0 * level as f32 + 5.0))
-                    .top_0()
-                    .bottom_0()
-                    .w(px(1.0))
-                    .bg(data.palette.border),
-            );
-        }
-
         if has_children {
             let toggle_root = root.clone();
             let toggle_key = key.clone();
@@ -845,6 +862,29 @@ fn outline_rows(
         }
     }
     rows
+}
+
+impl Root {
+    pub(crate) fn begin_thumbnail_width_drag(&mut self, x: f32, cx: &mut Context<Self>) {
+        self.thumbnail_width_drag = Some((x, self.settings.thumbnail_width()));
+        cx.notify();
+    }
+
+    pub(crate) fn thumbnail_width_drag_move(&mut self, x: gpui::Pixels, cx: &mut Context<Self>) {
+        let Some((start_x, start_width)) = self.thumbnail_width_drag else {
+            return;
+        };
+        let next =
+            (start_width + (x.as_f32() - start_x)).clamp(MIN_THUMBNAIL_WIDTH, MAX_THUMBNAIL_WIDTH);
+        self.set_thumbnail_width(next, cx);
+    }
+
+    pub(crate) fn thumbnail_width_drag_end(&mut self, cx: &mut Context<Self>) {
+        if self.thumbnail_width_drag.take().is_some() {
+            self.save_settings();
+            cx.notify();
+        }
+    }
 }
 
 #[cfg(test)]
