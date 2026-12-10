@@ -1,4 +1,8 @@
-<h1 align="center">Foliagx PDF</h1>
+<p align="center">
+  <img src="assets/icon-org.png" alt="Foliagx" width="128">
+</p>
+
+<h1 align="center">Foliagx</h1>
 
 <p align="center">A fast, native PDF reader built in Rust with GPUI.</p>
 
